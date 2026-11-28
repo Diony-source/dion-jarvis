@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -103,21 +104,27 @@ fun SetupScreen(
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         },
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1.1f)
                     ) {
-                        Text("1. Anahtar Al", fontSize = 12.sp)
+                        Text("1. Anahtar Al", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = {
                             val pasted = clipboard.getText()?.text?.trim().orEmpty()
                             if (pasted.isNotEmpty()) keyInput = pasted
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("2. Yapıştır", fontSize = 12.sp)
+                        Text("2. Yapıştır", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
-                    OutlinedButton(onClick = { showKey = !showKey }, modifier = Modifier.weight(0.8f)) {
-                        Text(if (showKey) "Gizle" else "Göster", fontSize = 12.sp)
+                    OutlinedButton(
+                        onClick = { showKey = !showKey },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(0.8f)
+                    ) {
+                        Text(if (showKey) "Gizle" else "Göster", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
 
