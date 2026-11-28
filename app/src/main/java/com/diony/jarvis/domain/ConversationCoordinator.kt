@@ -27,6 +27,8 @@ interface JarvisActionGateway {
     fun queryStatus(askTime: Boolean, askBattery: Boolean): String
     fun adjustVolume(direction: Int, maxOut: Boolean): String
     fun openAppOrMap(query: String, isNavigation: Boolean): String
+    fun playMedia(query: String, platform: String): String = openAppOrMap("$platform $query", false)
+    fun controlMedia(action: String): String = "Medya kontrolü yapıldı."
     fun saveNoteToPc(content: String): Boolean = false
     fun saveTaskToPc(title: String): Boolean = false
     suspend fun forwardToPc(command: String): String? = null
@@ -153,6 +155,8 @@ class ConversationCoordinator(private val gateway: JarvisActionGateway) {
             is JarvisIntent.QueryStatus -> TurnResult(gateway.queryStatus(intent.askTime, intent.askBattery))
             is JarvisIntent.AdjustVolume -> TurnResult(gateway.adjustVolume(intent.direction, intent.maxOut))
             is JarvisIntent.OpenAppOrMap -> TurnResult(gateway.openAppOrMap(intent.query, intent.isNavigation))
+            is JarvisIntent.PlayMedia -> TurnResult(gateway.playMedia(intent.query, intent.platform))
+            is JarvisIntent.MediaControl -> TurnResult(gateway.controlMedia(intent.action))
             is JarvisIntent.SaveNote -> {
                 val synced = gateway.saveNoteToPc(intent.content)
                 val msg = if (synced) "Notunu PC hafızasına kaydettim: ${intent.content}"
@@ -174,8 +178,12 @@ class ConversationCoordinator(private val gateway: JarvisActionGateway) {
                 TurnResult(pcReply ?: "Bilgisayara ulaşılamadı. Tailscale veya Wi-Fi köprüsünü kontrol et.")
             }
             is JarvisIntent.GeneralQuestion -> {
-                val reply = gateway.askGemini(settings.geminiApiKey, settings.userName, intent.prompt)
-                gateway.logTurnToPc(intent.prompt, reply)
+                val pcReply = gateway.forwardToPc(intent.prompt)
+                val reply = if (!pcReply.isNullOrBlank()) pcReply else {
+                    gateway.askGemini(settings.geminiApiKey, settings.userName, intent.prompt).also {
+                        gateway.logTurnToPc(intent.prompt, it)
+                    }
+                }
                 TurnResult(reply)
             }
         }

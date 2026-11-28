@@ -44,7 +44,7 @@ def find_monitor_for_point(monitors: list[dict], x: int, y: int) -> dict:
     return monitors[1] if len(monitors) > 1 else monitors[0]
 
 
-def capture_cursor_monitor(max_width: int = 1280) -> tuple[bytes | None, MonitorRect | None]:
+def capture_cursor_monitor(max_width: int = 1536) -> tuple[bytes | None, MonitorRect | None]:
     """Captures the monitor under the mouse cursor and draws a subtle cyan reticle."""
     try:
         cx, cy = get_cursor_position()

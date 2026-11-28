@@ -1,5 +1,6 @@
 package com.diony.jarvis.system
 
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraManager
@@ -7,7 +8,9 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.util.Log
+import android.view.KeyEvent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -131,6 +134,61 @@ class SystemCommandExecutor(private val context: Context) {
             "$query açılıyor."
         } else {
             "$query uygulaması cihazda bulunamadı."
+        }
+    }
+
+    fun playMedia(query: String, platform: String): String {
+        val clean = query.trim()
+        if (clean.isEmpty()) return openAppOrNavigation(platform, isNavigation = false)
+        if (platform == "youtube") {
+            val ytIntent = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage("com.google.android.youtube")
+                putExtra(SearchManager.QUERY, clean)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return try {
+                context.startActivity(ytIntent)
+                "YouTube'da $clean açılıyor."
+            } catch (_: Exception) {
+                val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(clean)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(web)
+                "YouTube'da $clean açılıyor."
+            }
+        }
+        val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            setPackage("com.spotify.music")
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            putExtra(SearchManager.QUERY, clean)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(playIntent)
+            "Spotify'da $clean çalınıyor."
+        } catch (e: Exception) {
+            Log.w(TAG, "Spotify direct play failed, trying spotify URI", e)
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(clean)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Spotify'da $clean aranıyor."
+            } catch (_: Exception) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/search/${Uri.encode(clean)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Spotify'da $clean açılıyor."
+            }
+        }
+    }
+
+    fun controlMedia(action: String): String {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return "Medya kontrolü kullanılamıyor."
+        val keyCode = when (action) {
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        return when (action) {
+            "next" -> "Sonraki şarkıya geçildi."
+            "prev" -> "Önceki şarkıya geçildi."
+            else -> "Medya oynatma değiştirildi."
         }
     }
 

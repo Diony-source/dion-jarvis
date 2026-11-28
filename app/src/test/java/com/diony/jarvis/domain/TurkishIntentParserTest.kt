@@ -65,4 +65,18 @@ class TurkishIntentParserTest {
         assertEquals(JarvisIntent.SaveTask("Fatura öde"), TurkishIntentParser.parse("Görev ekle Fatura öde"))
         assertEquals(JarvisIntent.ForwardToPc("bilgisayarda spotify aç"), TurkishIntentParser.parse("bilgisayarda spotify aç"))
     }
+
+    @Test
+    fun parsesSpotifyYoutubeAndWakePrefixStripping() {
+        val sp = TurkishIntentParser.parse("hey jarvis spotifidan duman senden daha guzel muzigini ac")
+        assertTrue(sp is JarvisIntent.PlayMedia)
+        assertEquals("spotify", (sp as JarvisIntent.PlayMedia).platform)
+        assertEquals("duman senden daha guzel", sp.query)
+
+        val yt = TurkishIntentParser.parse("Jarvis YouTube'dan Barış Özcan videosunu aç")
+        assertTrue(yt is JarvisIntent.PlayMedia)
+        assertEquals("youtube", (yt as JarvisIntent.PlayMedia).platform)
+
+        assertEquals(JarvisIntent.MediaControl("next"), TurkishIntentParser.parse("Jarvis sonraki şarkı"))
+    }
 }

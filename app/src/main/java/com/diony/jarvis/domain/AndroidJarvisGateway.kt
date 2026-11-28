@@ -67,6 +67,12 @@ class AndroidJarvisGateway(
     override fun openAppOrMap(query: String, isNavigation: Boolean): String =
         systemExecutor.openAppOrNavigation(query, isNavigation)
 
+    override fun playMedia(query: String, platform: String): String =
+        systemExecutor.playMedia(query, platform)
+
+    override fun controlMedia(action: String): String =
+        systemExecutor.controlMedia(action)
+
     override fun saveNoteToPc(content: String): Boolean =
         pcBridge?.syncOrQueueMemory("note", content) ?: false
 

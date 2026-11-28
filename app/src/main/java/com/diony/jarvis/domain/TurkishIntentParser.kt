@@ -12,6 +12,8 @@ object TurkishIntentParser {
 
     fun parse(rawInput: String, hasPendingConfirmation: Boolean = false): JarvisIntent {
         val original = rawInput.trim()
+            .replace(Regex("^(?i)(?:hey\\s+)?(?:jarvis|carvis|jarviz|carviz|charvis)[,.:!\\s-]*"), "")
+            .trim()
         val folded = TurkishTextNormalizer.foldAscii(original)
 
         if (folded.isEmpty()) return JarvisIntent.GeneralQuestion("")
@@ -153,6 +155,28 @@ object TurkishIntentParser {
         if (folded.contains("yol tarifi") || folded.contains("navigasyon") || folded.contains("rotayi ac")) {
             val place = original.replace(Regex("(?i)(yol tarifi|navigasyon|ac|baslat|goster)"), "").trim()
             return JarvisIntent.OpenAppOrMap(place.ifEmpty { original }, isNavigation = true)
+        }
+        if (folded.contains("muzigi durdur") || folded.contains("sarkiyi durdur") || folded.contains("devam ettir")) {
+            return JarvisIntent.MediaControl("play_pause")
+        }
+        if (folded.contains("siradaki sarki") || folded.contains("sonraki sarki") || folded.contains("sarkiyi gec")) {
+            return JarvisIntent.MediaControl("next")
+        }
+        if (folded.contains("onceki sarki")) return JarvisIntent.MediaControl("prev")
+
+        val isSpotify = folded.contains("spotify") || folded.contains("spotifi") ||
+            folded.contains("sarkisini ") || folded.contains("muzigini ") || folded.contains("parcasini ") ||
+            folded.endsWith(" cal")
+        val isYoutube = folded.contains("youtube") && (folded.contains("ac") || folded.contains("cal") || folded.contains("oynat"))
+        if (isSpotify || isYoutube) {
+            val cleanQuery = original
+                .replace(Regex("(?i)\\b(spotify'?dan|spotifidan|spotify'?da|spotify|youtube'?dan|youtubedan|youtube|müziğini|muzigini|şarkısını|sarkisini|parçasını|parcasini|videosunu|bana|lütfen|lutfen|hemen)\\b"), " ")
+                .replace(Regex("(?i)\\s+(aç|ac|çal|cal|başlat|baslat|oynat)$"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim(' ', ',', '.', ':')
+            if (cleanQuery.isNotEmpty()) {
+                return JarvisIntent.PlayMedia(cleanQuery, if (isYoutube) "youtube" else "spotify")
+            }
         }
         if (folded.endsWith(" ac") || folded.endsWith(" baslat")) {
             val appName = original.replace(Regex("(?i)\\s+(aç|ac|başlat|baslat)$"), "").trim()

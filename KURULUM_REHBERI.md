@@ -1,6 +1,7 @@
-# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.12.0-beta`)
+# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.13.0-beta`)
 
 Hiç teknik bilgin olmasa bile bu sırayı takip ederek hem PC hem Android telefonunu 5 dakikada bağlayabilirsin.
+Açık kaynak GitHub deposu ve güncel sürümler: https://github.com/Diony-source/dion-jarvis/releases
 
 ---
 
@@ -78,7 +79,8 @@ Bu yol uygulamayı kurar, Play Protect ve "Kısıtlanmış ayar" engelini aşar,
 
 ---
 
-## 6. Sorun Giderme
+## 6. Otomatik Uygulama İçi Güncelleme (OTA) ve Sorun Giderme
+- **Telefonda Otomatik Güncelleme:** `v0.13.0-beta` kurulduktan sonra Jarvis açıldığında hem PC köprüsünü (`http://<pc-ip>:8765/api/apk/latest`) hem de GitHub Releases (`Diony-source/dion-jarvis`) sayfasını kendisi kontrol eder; yeni sürüm varsa **"Hemen Güncelle"** penceresi çıkarır (istersen **Kurulum → Güncellemeleri Kontrol Et** butonuna basabilirsin).
 - **PC Bağlı yeşil yanmıyorsa:** PC'de Jarvis'in açık olduğundan, aynı Wi-Fi'da olduğundan veya dışarıdaysan her iki cihazda Tailscale'in **Connected** göründüğünden emin ol. Sonra **Kurulum → PC Bağlantısını Kaydet & Bağlan** butonuna bas.
 - **PC mikrofondan ses almıyorsa:** Küreye sağ tık → **Mikrofon Seç** listesinden doğru mikrofonu seç.
 - **PC tarafında hata detayı görmek istersen:** [jarvis.log](file:///c:/Users/Diony/Desktop/dion-jarvis/pc-core/data/jarvis.log) dosyasına bakabilir veya canlı konsol için [JARVIS_PC_HATA_AYIKLAMA.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/JARVIS_PC_HATA_AYIKLAMA.bat) çalıştırabilirsin.

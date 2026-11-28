@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.diony.jarvis.ai.GeminiClient
 import com.diony.jarvis.config.JarvisSettings
 import com.diony.jarvis.ui.theme.JarvisColors
+import com.diony.jarvis.update.AppUpdater
 import kotlinx.coroutines.launch
 
 @Composable
@@ -224,6 +225,17 @@ fun SetupScreen(
                         onSaveSettings(nameInput, keyInput, it, lockScreen)
                     })
                 }
+                OutlinedButton(
+                    onClick = {
+                        testStatus = "Güncelleme kontrol ediliyor..."
+                        scope.launch {
+                            val upd = AppUpdater.checkForUpdate(settings)
+                            testStatus = if (upd == null) "Jarvis güncel." else "Yeni sürüm bulundu: v${upd.versionName} — indiriliyor..."
+                            if (upd != null) testStatus = AppUpdater.downloadAndInstall(context, upd.apkUrl)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Güncellemeleri Kontrol Et (OTA)", color = JarvisColors.CyanGlow, fontSize = 12.sp) }
             }
         }
     }

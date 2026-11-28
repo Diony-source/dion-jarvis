@@ -3,7 +3,7 @@ package com.diony.jarvis.config
 data class JarvisSettings(
     val userName: String = "Dion",
     val geminiApiKey: String = "",
-    val wakeWordThreshold: Float = 0.18f,
+    val wakeWordThreshold: Float = 0.12f,
     val announceIncomingCalls: Boolean = true,
     val announceWhatsappSender: Boolean = true,
     val listenOnLockScreen: Boolean = true,

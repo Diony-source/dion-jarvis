@@ -66,6 +66,7 @@ class JarvisListenService : LifecycleService() {
             }
             ACTION_LISTEN_NOW -> {
                 if (!ensureForeground()) return START_NOT_STICKY
+                sessionRunner.stopSpeaking()
                 launchLockedTurn { sessionRunner.runVoiceInteraction(openOverlay = true) }
                 return START_STICKY
             }
@@ -139,6 +140,7 @@ class JarvisListenService : LifecycleService() {
                 engine.detections.collect { detection ->
                     JarvisHudBus.update { it.copy(lastWakeScore = detection.score) }
                     if (!sessionMutex.isLocked && currentCallState == TelephonyManager.CALL_STATE_IDLE) {
+                        sessionRunner.stopSpeaking()
                         launchLockedTurn { sessionRunner.runVoiceInteraction(openOverlay = true) }
                     }
                 }
@@ -203,8 +205,7 @@ class JarvisListenService : LifecycleService() {
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DionJarvis::WakeWordLock")?.apply { acquire(12 * 60 * 60 * 1000L) }
+        wakeLock = getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DionJarvis::WakeWordLock")?.apply { acquire(12 * 60 * 60 * 1000L) }
     }
 
     private fun stopSelfSafely() {
@@ -218,11 +219,8 @@ class JarvisListenService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        callAnnouncer?.unregister()
-        pcBridge.disconnect()
-        wakeCollectJob?.cancel()
-        wakeEngine?.release()
-        sessionRunner.release()
+        callAnnouncer?.unregister(); pcBridge.disconnect(); wakeCollectJob?.cancel()
+        wakeEngine?.release(); sessionRunner.release()
         if (wakeLock?.isHeld == true) wakeLock?.release()
         JarvisHudBus.update { it.copy(serviceRunning = false, voicePhase = JarvisVoicePhase.STOPPED) }
         super.onDestroy()

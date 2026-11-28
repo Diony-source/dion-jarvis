@@ -60,7 +60,7 @@ class SettingsStore(context: Context) {
         return JarvisSettings(
             userName = plainPrefs.getString(KEY_USER_NAME, "Dion") ?: "Dion",
             geminiApiKey = secretPrefs.getString(KEY_GEMINI_API, "") ?: "",
-            wakeWordThreshold = plainPrefs.getFloat(KEY_THRESHOLD, 0.18f).coerceIn(0.05f, 0.70f),
+            wakeWordThreshold = plainPrefs.getFloat(KEY_THRESHOLD, 0.12f).coerceIn(0.05f, 0.70f),
             announceIncomingCalls = plainPrefs.getBoolean(KEY_ANNOUNCE_CALLS, true),
             announceWhatsappSender = plainPrefs.getBoolean(KEY_ANNOUNCE_WA, true),
             listenOnLockScreen = plainPrefs.getBoolean(KEY_LISTEN_LOCKSCREEN, true),

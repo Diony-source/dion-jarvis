@@ -103,6 +103,10 @@ class VoiceSessionRunner(
         }
     }
 
+    fun stopSpeaking() {
+        ttsSpeaker.stopSpeaking()
+    }
+
     fun release() {
         ttsSpeaker.release()
     }

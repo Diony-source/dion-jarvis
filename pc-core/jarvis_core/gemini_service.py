@@ -1,18 +1,22 @@
-"""Sub-second Gemini Flash client supporting text and multimodal audio+screen."""
+"""Sub-second Gemini Flash client with structured tools, auto-memory, and Ollama fallback."""
 
 from __future__ import annotations
 
 import base64
 import json
+import logging
 from typing import Any
 
 import httpx
 
 from jarvis_core.memory_db import MemoryDb
+from jarvis_core.ollama_fallback import try_local_ollama
+
+logger = logging.getLogger("jarvis.gemini")
 
 
 class GeminiService:
-    """Calls Gemini Flash REST API with fast-first cascade and multimodal voice."""
+    """Calls Gemini Flash REST API with fast cascade, cognitive memory, and local Ollama backup."""
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
     DEFAULT_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash")
@@ -38,42 +42,84 @@ class GeminiService:
         user_name: str,
         wav_bytes: bytes,
         screenshot_jpeg: bytes | None = None,
+        active_window: str = "",
+    ) -> dict[str, Any]:
+        return await self._ask_structured_impl(
+            api_key=api_key,
+            user_name=user_name,
+            prompt="Ses kaydını çözümle ve JSON yanıtı ver.",
+            wav_bytes=wav_bytes,
+            screenshot_jpeg=screenshot_jpeg,
+            active_window=active_window,
+        )
+
+    async def ask_structured(
+        self,
+        api_key: str,
+        user_name: str,
+        prompt: str,
+        screenshot_jpeg: bytes | None = None,
+        active_window: str = "",
+    ) -> dict[str, Any]:
+        return await self._ask_structured_impl(
+            api_key=api_key,
+            user_name=user_name,
+            prompt=prompt,
+            wav_bytes=None,
+            screenshot_jpeg=screenshot_jpeg,
+            active_window=active_window,
+        )
+
+    async def _ask_structured_impl(
+        self,
+        api_key: str,
+        user_name: str,
+        prompt: str,
+        wav_bytes: bytes | None,
+        screenshot_jpeg: bytes | None,
+        active_window: str,
     ) -> dict[str, Any]:
         key = api_key.strip()
         if not key or key == "BURAYA_GEMINI_API_KEY_YAZIN":
-            return {"transcript": "", "route_command": "", "point_norm": None, "reply": "Gemini API anahtarı ayarlı değil."}
+            local_reply = await try_local_ollama(user_name, prompt)
+            return self._empty_result(local_reply or "Gemini API anahtarı ayarlı değil.")
 
-        context_summary = self.memory_db.build_context_summary()
+        ctx = self.memory_db.build_context_summary(prompt)
+        win_line = f"\nAktif Pencere: {active_window}" if active_window else ""
         sys_prompt = (
-            f"Sen {user_name} adlı kullanıcının masasındaki Tony Stark tarzı Türkçe asistanı Jarvis'sin. "
-            "Kullanıcının sesini dinle, varsa ekran görüntüsüne (mavi imleç halkası kullanıcının baktığı yeri gösterir) bak "
-            "ve SADECE şu JSON şemasında dön:\n"
-            '{"transcript":"kullanıcının Türkçe sözü","route_command":"","point_norm":null,"reply":"doğal 1-2 cümle Türkçe yanıt"}\n'
-            "- Eğer kullanıcı şunlardan birini istiyorsa route_command alanını birebir Türkçe komut olarak doldur, değilse boş bırak:\n"
-            "  * Not/Görev: 'Not al ...', 'Görev ekle ...', 'notlarımı oku', 'görevlerimi oku'\n"
-            "  * Telefon/WhatsApp: '<kişi> hoparlörde ara', 'son WhatsApp mesajını oku', 'WhatsApp\\'tan cevap yaz ...'\n"
-            "  * PC/Güvenlik: 'bilgisayarda <uygulama> aç', 'dosya ara ...', 'bilgisayarı X dakika sonra kapat', 'komut çalıştır ...', 'sistem durumu', 'onayla', 'iptal'\n"
-            "- Eğer kullanıcı ekranda bir düğme/yer soruyorsa ('nereye tıklayayım', 'göster') point_norm alanına [x, y] (0..1000 arası) yaz.\n"
-            "- reply alanına markdown/emoji koyma, sesli okunacak net cümleler yaz."
-        )
-        if context_summary:
-            sys_prompt += f"\n\nOrtak Hafıza:\n{context_summary}"
+            f"Sen {user_name} adlı kullanıcının Windows PC ve Android telefonunu yöneten Tony Stark tarzı Türkçe asistanı Jarvis'sin. "
+            "SADECE şu JSON şemasında dön:\n"
+            '{"transcript":"","route_commands":[],"screen_action":"none","point_norm":null,"remember_facts":[],"reply":""}\n'
+            "- transcript: ses varsa kullanıcının söylediği Türkçe cümle, yoksa boş.\n"
+            "- route_commands: 0..3 arası kesin eylem komutu ('spotify\\'dan <şarkı> çal', 'youtube\\'dan <video> aç', "
+            "'müziği durdur', 'sonraki şarkı', 'Not al ...', 'Görev ekle ...', '<kişi> hoparlörde ara', "
+            "'son WhatsApp mesajını oku', 'WhatsApp\\'tan cevap yaz ...', 'bilgisayarda <uygulama> aç', 'brifing ver').\n"
+            "- screen_action & point_norm: Kullanıcı ekranındaki bir öğeyi/videoyu açmanı veya tıklamanı istiyorsa "
+            "görüntüdeki merkezini [x, y] (0..1000) bul, screen_action='click' (masaüstü simgesi ise 'double_click') yaz ve route_commands'ı boş bırak. "
+            "Sadece yer göster diyorsa screen_action='point' yap.\n"
+            "- remember_facts: Kullanıcının paylaştığı fikir, düşünce, tercih, alışkanlık, proje veya hedef varsa "
+            '[{"key":"kisa_konu","value":"net Türkçe özet"}] olarak OTOMATİK çıkar.\n'
+            "- reply: markdown ve emoji içermeyen 1-2 cümle doğal Türkçe yanıt."
+        ) + win_line
+        if ctx:
+            sys_prompt += f"\n\nİkinci Beyin (Ortak Hafıza):\n{ctx}"
 
-        parts: list[dict[str, Any]] = [
-            {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav_bytes).decode("ascii")}},
-        ]
+        parts: list[dict[str, Any]] = []
+        if wav_bytes:
+            parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav_bytes).decode("ascii")}})
         if screenshot_jpeg:
             parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(screenshot_jpeg).decode("ascii")}})
-        parts.append({"text": "Ses kaydını çözümle ve JSON yanıtı ver."})
+        parts.append({"text": prompt})
 
         payload = {
             "systemInstruction": {"parts": [{"text": sys_prompt}]},
             "contents": [{"parts": parts}],
-            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 420, "responseMimeType": "application/json"},
+            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 512, "responseMimeType": "application/json"},
         }
         ok, raw = await self._execute_cascade(key, payload)
         if not ok:
-            return {"transcript": "", "route_command": "", "point_norm": None, "reply": raw}
+            local_reply = await try_local_ollama(user_name, prompt) if wav_bytes is None else ""
+            return self._empty_result(local_reply or raw)
         return self._parse_voice_json(raw)
 
     async def _ask_with_status(
@@ -92,7 +138,7 @@ class GeminiService:
             "ortak yöneten Türkçe kişisel asistanı Jarvis'sin. Yanıtların kısa, net, markdown ve emoji içermeyen 1-3 cümle olsun."
         )
         if include_memory:
-            ctx = self.memory_db.build_context_summary()
+            ctx = self.memory_db.build_context_summary(prompt)
             if ctx:
                 sys_prompt += f"\n\nOrtak Hafıza Özeti:\n{ctx}"
 
@@ -101,7 +147,12 @@ class GeminiService:
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4, "maxOutputTokens": 512},
         }
-        return await self._execute_cascade(key, payload)
+        ok, text = await self._execute_cascade(key, payload)
+        if not ok and include_memory:
+            local_reply = await try_local_ollama(user_name, prompt)
+            if local_reply:
+                return True, local_reply
+        return ok, text
 
     async def _execute_cascade(self, key: str, payload: dict[str, Any]) -> tuple[bool, str]:
         last_error = "Gemini sunucusuna ulaşılamadı."
@@ -164,16 +215,36 @@ class GeminiService:
         return text.replace("*", "").replace("#", "").strip()
 
     @staticmethod
+    def _empty_result(reply: str) -> dict[str, Any]:
+        return {
+            "transcript": "",
+            "route_command": "",
+            "route_commands": [],
+            "screen_action": "none",
+            "point_norm": None,
+            "remember_facts": [],
+            "reply": reply,
+        }
+
+    @staticmethod
     def _parse_voice_json(raw: str) -> dict[str, Any]:
         try:
             obj = json.loads(raw)
             point = obj.get("point_norm")
             valid_pt = point if isinstance(point, list) and len(point) == 2 else None
+            cmds = [str(c).strip() for c in (obj.get("route_commands") or []) if str(c).strip()]
+            single = str(obj.get("route_command", "")).strip()
+            if single and not cmds:
+                cmds = [single]
+            facts = [f for f in (obj.get("remember_facts") or []) if isinstance(f, dict)]
             return {
                 "transcript": str(obj.get("transcript", "")).strip(),
-                "route_command": str(obj.get("route_command", "")).strip(),
+                "route_command": cmds[0] if cmds else "",
+                "route_commands": cmds,
+                "screen_action": str(obj.get("screen_action", "none")).strip().lower(),
                 "point_norm": valid_pt,
+                "remember_facts": facts,
                 "reply": str(obj.get("reply", "")).strip() or "Anlayamadım.",
             }
         except (ValueError, TypeError):
-            return {"transcript": "", "route_command": "", "point_norm": None, "reply": raw}
+            return GeminiService._empty_result(raw)

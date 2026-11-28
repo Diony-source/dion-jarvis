@@ -17,6 +17,7 @@ from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
+from jarvis_core.ota_routes import create_ota_router
 from jarvis_core.pc_executor import PcExecutor
 from jarvis_core.turkish_router import TurkishRouter
 from jarvis_core.voice_engine import PcVoiceEngine
@@ -66,9 +67,10 @@ async def lifespan(_: FastAPI):
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.11.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.13.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
+app.include_router(create_ota_router(PC_CORE_ROOT.parent))
 
 
 class CommandBody(BaseModel):
@@ -112,6 +114,7 @@ async def get_state() -> dict[str, Any]:
         "pending_action": router._pending_dict(),
         "notes": memory_db.list_notes(limit=20),
         "tasks": memory_db.list_tasks(include_done=True, limit=25),
+        "facts": memory_db.list_facts(limit=30),
         "history": memory_db.recent_conversations(limit=20),
     }
 

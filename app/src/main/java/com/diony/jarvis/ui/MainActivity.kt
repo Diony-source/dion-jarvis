@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -37,8 +38,11 @@ import com.diony.jarvis.config.ConfigFileManager
 import com.diony.jarvis.system.PermissionStatus
 import com.diony.jarvis.ui.theme.DionJarvisTheme
 import com.diony.jarvis.ui.theme.JarvisColors
+import com.diony.jarvis.update.ApkUpdateInfo
+import com.diony.jarvis.update.AppUpdater
 import com.diony.jarvis.wakeword.JarvisHudBus
 import com.diony.jarvis.wakeword.JarvisListenService
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -65,6 +69,10 @@ class MainActivity : ComponentActivity() {
                 var activeTab by remember { mutableIntStateOf(0) }
                 var importStatus by remember { mutableStateOf<String?>(null) }
                 var wizardDismissed by remember { mutableStateOf(false) }
+                var updateInfo by remember { mutableStateOf<ApkUpdateInfo?>(null) }
+                var updateStatus by remember { mutableStateOf<String?>(null) }
+                var updating by remember { mutableStateOf(false) }
+                val uiScope = rememberCoroutineScope()
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
@@ -110,6 +118,23 @@ class MainActivity : ComponentActivity() {
                     if (!PermissionStatus.runtimeGranted(this@MainActivity)) {
                         requestPermissionsAction()
                     }
+                    updateInfo = AppUpdater.checkForUpdate(settings)
+                }
+
+                updateInfo?.let { info ->
+                    UpdateAvailableDialog(
+                        info = info,
+                        statusMessage = updateStatus,
+                        downloading = updating,
+                        onUpdate = {
+                            updating = true
+                            uiScope.launch {
+                                updateStatus = AppUpdater.downloadAndInstall(this@MainActivity, info.apkUrl)
+                                updating = false
+                            }
+                        },
+                        onDismiss = { updateInfo = null }
+                    )
                 }
 
                 val tick = resumeTick

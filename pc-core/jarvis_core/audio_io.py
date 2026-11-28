@@ -136,9 +136,12 @@ class TtsPlayer:
         self.on_level = on_level
         self._stop_flag = threading.Event()
         self._play_lock = threading.Lock()
+        self.is_speaking: bool = False
+        self.current_text: str = ""
 
     def stop_speaking(self) -> None:
         self._stop_flag.set()
+        self.is_speaking = False
         if self.on_level:
             self.on_level(0.0)
 
@@ -148,6 +151,8 @@ class TtsPlayer:
             return
         with self._play_lock:
             self._stop_flag.clear()
+            self.current_text = clean
+            self.is_speaking = True
             try:
                 mp3_bytes = asyncio.run(self._synthesize_mp3(clean))
                 if self._stop_flag.is_set() or not mp3_bytes:
@@ -159,6 +164,8 @@ class TtsPlayer:
                 print(f"Edge-TTS unavailable ({exc}), trying Windows SAPI fallback.")
                 self._fallback_sapi(clean)
             finally:
+                self.is_speaking = False
+                self.current_text = ""
                 if self.on_level:
                     self.on_level(0.0)
 

@@ -1,4 +1,4 @@
-"""Multimodal desktop voice engine: Push-to-Talk, ONNX wake-word, VAD, and TTS."""
+"""Multimodal desktop voice engine: Push-to-Talk, standalone 'Jarvis', and voice barge-in."""
 
 from __future__ import annotations
 
@@ -12,18 +12,19 @@ import numpy as np
 import sounddevice as sd
 
 from jarvis_core.audio_io import TtsPlayer, adaptive_threshold, auto_pick_live_mic, pcm16_to_wav_bytes, resample_mono_int16
+from jarvis_core.barge_in import has_stop_word
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.mic_stream import MicStream
-from jarvis_core.screen_vision import MonitorRect, capture_cursor_monitor
+from jarvis_core.voice_turn import run_voice_turn
 from jarvis_core.wake_loop import run_onnx_wake_loop
 
 logger = logging.getLogger("jarvis.voice")
 
 
 class PcVoiceEngine:
-    """Handles Push-to-Talk (Ctrl+Alt), optional ONNX wake-word, and spoken replies."""
+    """Handles Push-to-Talk (Ctrl+Alt), standalone 'Jarvis', and instant TTS barge-in."""
 
     def __init__(
         self,
@@ -44,10 +45,11 @@ class PcVoiceEngine:
 
         self.tts = TtsPlayer(get_output_device=lambda: self.config_store.config.output_device, on_level=lambda lvl: self._emit({"speak_level": lvl}))
         self.running = False
-        self.status = "Hazır • Ctrl+Alt basılı tut konuş"
+        self.status = "Hazır • 'Jarvis' de veya Ctrl+Alt basılı tut"
         self.phase = "idle"
         self._wake_stop = threading.Event()
         self._ptt_active = threading.Event()
+        self._capturing = threading.Event()
         self._busy_lock = threading.Lock()
         self._ptt_chunks: list[np.ndarray] = []
         self._ptt_rate = 16000
@@ -71,7 +73,7 @@ class PcVoiceEngine:
         self.config_store.update(input_device=mic_idx)
         self._wake_stop.clear()
         self.running = True
-        self.status = "'Hey Jarvis' dinleniyor"
+        self.status = "'Jarvis' dinleniyor"
         self._emit({"phase": "idle", "status": self.status})
         threading.Thread(target=self._wake_loop, daemon=True).start()
         return True, self.status
@@ -88,6 +90,7 @@ class PcVoiceEngine:
             return
         self._ptt_chunks = []
         self._ptt_active.set()
+        self._capturing.set()
         self.phase = "listening"
         self.status = "Dinleniyor..."
         self._emit({"phase": "listening", "status": self.status, "transcript": ""})
@@ -98,10 +101,10 @@ class PcVoiceEngine:
         if not self._ptt_active.is_set():
             return
         self._ptt_active.clear()
+        self._capturing.clear()
         if self._ptt_thread:
             self._ptt_thread.join(timeout=1.0)
-        chunks = list(self._ptt_chunks)
-        rate = self._ptt_rate
+        chunks, rate = list(self._ptt_chunks), self._ptt_rate
         threading.Thread(target=self._process_audio_chunks, args=(chunks, rate), daemon=True).start()
 
     def listen_once_async(self) -> None:
@@ -112,7 +115,8 @@ class PcVoiceEngine:
         def _run() -> None:
             self._emit({"phase": "speaking", "reply": text})
             self.tts.speak_blocking(text)
-            self._emit({"phase": "idle", "status": self.status})
+            if not self._capturing.is_set():
+                self._emit({"phase": "idle", "status": self.status})
         threading.Thread(target=_run, daemon=True).start()
 
     def _record_ptt_loop(self) -> None:
@@ -137,22 +141,20 @@ class PcVoiceEngine:
             logger.warning("PTT audio error: %s", exc)
             self._emit({"phase": "idle", "status": f"Mikrofon hatası: {exc}"})
         finally:
+            self._capturing.clear()
             self._emit({"mic_level": 0.0})
 
     def _vad_capture_and_process(self) -> None:
         if not self._busy_lock.acquire(blocking=False):
             return
+        self._capturing.set()
         try:
             self._emit({"phase": "listening", "status": "Dinleniyor..."})
             mic_idx = auto_pick_live_mic(self.config_store.config.input_device)
             sr = int(sd.query_devices(mic_idx, "input")["default_samplerate"])
             block = int(sr * 0.08)
-            chunks: list[np.ndarray] = []
-            noise_levels: list[float] = []
-            speech_thr = 220.0
-            heard_speech = False
-            silence_frames = 0
-            max_frames = int(7.5 / 0.08)
+            chunks, noise_levels, speech_thr = [], [], 220.0
+            heard_speech, silence_frames, max_frames = False, 0, int(7.5 / 0.08)
             with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
                 for i in range(max_frames):
                     if self._ptt_active.is_set():
@@ -166,23 +168,30 @@ class PcVoiceEngine:
                         speech_thr = adaptive_threshold(noise_levels)
                     self._emit({"mic_level": min(1.0, rms / 5500.0)})
                     if rms > speech_thr:
-                        heard_speech = True
-                        silence_frames = 0
+                        heard_speech, silence_frames = True, 0
                     elif heard_speech:
                         silence_frames += 1
                         if silence_frames >= 10:
                             break
             self._emit({"mic_level": 0.0})
+            self._capturing.clear()
             self._process_chunks_sync(chunks, sr)
         except Exception as exc:
             logger.warning("VAD capture error: %s", exc)
             self._emit({"phase": "idle", "status": self.status})
         finally:
+            self._capturing.clear()
             self._busy_lock.release()
 
     def _process_audio_chunks(self, chunks: list[np.ndarray], src_rate: int) -> None:
         with self._busy_lock:
             self._process_chunks_sync(chunks, src_rate)
+
+    def _process_prefilled_text(self, text: str) -> None:
+        with self._busy_lock:
+            self._emit({"phase": "thinking", "transcript": text, "status": "Düşünüyor..."})
+            out = run_voice_turn(None, text, self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
+            self._speak_turn_result(out)
 
     def _process_chunks_sync(self, chunks: list[np.ndarray], src_rate: int) -> None:
         if not chunks:
@@ -192,56 +201,41 @@ class PcVoiceEngine:
         if len(raw_pcm) < int(src_rate * 0.25):
             self._emit({"phase": "idle", "status": "Çok kısa kayıt."})
             return
-        pcm_16k = resample_mono_int16(raw_pcm, src_rate, 16000)
-        wav_bytes = pcm16_to_wav_bytes(pcm_16k, 16000)
+        wav_bytes = pcm16_to_wav_bytes(resample_mono_int16(raw_pcm, src_rate, 16000), 16000)
         self._emit({"phase": "thinking", "status": "Düşünüyor..."})
+        out = run_voice_turn(wav_bytes, "", self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
+        self._speak_turn_result(out)
 
-        cfg = self.config_store.config
-        shot_jpeg: bytes | None = None
-        mon_rect: MonitorRect | None = None
-        if cfg.screen_vision_enabled:
-            shot_jpeg, mon_rect = capture_cursor_monitor()
-
-        try:
-            res = asyncio.run(self.gemini.ask_multimodal_voice(cfg.gemini_api_key, cfg.user_name, wav_bytes, shot_jpeg))
-        except Exception as exc:
-            res = {"transcript": "", "route_command": "", "point_norm": None, "reply": f"Bağlantı hatası: {exc}"}
-
-        transcript = res.get("transcript", "")
-        route_cmd = res.get("route_command", "")
-        reply = res.get("reply", "")
-        pending = None
-
-        if route_cmd and self._loop:
-            fut = asyncio.run_coroutine_threadsafe(self.on_route_command(route_cmd, "pc-voice"), self._loop)
-            routed = fut.result(timeout=20.0)
-            reply = str(routed.get("reply") or reply)
-            pending = routed.get("pending")
-        elif transcript:
-            self.memory_db.log_conversation("pc-voice", transcript, reply)
-
-        point_px = None
-        pt = res.get("point_norm")
-        if pt and mon_rect:
-            point_px = mon_rect.map_normalized_point(pt[0], pt[1])
-
-        self._emit({"phase": "speaking", "transcript": transcript or route_cmd, "reply": reply, "pending": pending, "point_px": point_px})
+    def _speak_turn_result(self, out: dict[str, Any]) -> None:
+        reply = str(out.get("reply") or "")
+        self._emit({"phase": "speaking", "transcript": out.get("transcript", ""), "reply": reply, "pending": out.get("pending"), "point_px": out.get("point_px")})
         self.tts.speak_blocking(reply)
         self._emit({"phase": "idle", "status": self.status})
 
-    def _wake_loop(self) -> None:
-        def _on_err(msg: str) -> None:
-            self.running = False
-            self._emit({"phase": "idle", "status": msg})
+    def _on_barge_in(self, remainder: str) -> None:
+        self.tts.stop_speaking()
+        clean = remainder.strip()
+        if clean and has_stop_word(clean) and len(clean.split()) <= 2:
+            self._emit({"phase": "idle", "status": "Durdum. Dinliyorum."})
+            return
+        if clean:
+            threading.Thread(target=self._process_prefilled_text, args=(clean,), daemon=True).start()
+        else:
+            threading.Thread(target=self._vad_capture_and_process, daemon=True).start()
 
+    def _wake_loop(self) -> None:
         run_onnx_wake_loop(
             assets_dir=self.assets_dir,
             stop_event=self._wake_stop,
-            is_paused=lambda: self._ptt_active.is_set() or self._busy_lock.locked(),
+            is_paused=lambda: self._ptt_active.is_set() or self._capturing.is_set(),
             get_configured_mic=lambda: self.config_store.config.input_device,
             get_threshold=lambda: self.config_store.config.wake_word_threshold,
             on_detected=self._vad_capture_and_process,
-            on_error=_on_err,
+            on_error=lambda msg: (setattr(self, "running", False), self._emit({"phase": "idle", "status": msg})),
+            on_wake_utterance=lambda cmd: threading.Thread(target=self._process_prefilled_text, args=(cmd,), daemon=True).start(),
+            is_tts_speaking=lambda: self.tts.is_speaking,
+            get_tts_text=lambda: self.tts.current_text,
+            on_barge_in=self._on_barge_in,
         )
 
     def _emit(self, payload: dict[str, Any]) -> None:
