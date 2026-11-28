@@ -14,7 +14,7 @@ import uvicorn
 from PyQt6.QtWidgets import QApplication
 
 from jarvis_core import server
-from jarvis_core.audio_io import auto_pick_live_mic
+from jarvis_core.audio_io import auto_pick_live_mic, probe_mic_rms
 from jarvis_core.hotkey_poller import HotkeyPoller
 from jarvis_core.orb_widget import JarvisOrbWindow
 from jarvis_core.reticle_overlay import ReticleOverlay
@@ -55,9 +55,10 @@ def main() -> int:
     port = server.config_store.config.port
     _free_stale_port(port)
 
-    if server.config_store.config.input_device is None:
+    cfg_now = server.config_store.config
+    if cfg_now.input_device is None or probe_mic_rms(cfg_now.input_device) < 0.0018:
         detected = auto_pick_live_mic(None)
-        if detected is not None:
+        if detected is not None and probe_mic_rms(detected) >= 0.003:
             server.config_store.update(input_device=detected)
 
     app = QApplication(sys.argv)
@@ -72,7 +73,7 @@ def main() -> int:
             return
         def _worker() -> None:
             fut = asyncio.run_coroutine_threadsafe(server.router.handle(text, "pc-orb"), loop)
-            res = fut.result(timeout=20.0)
+            res = fut.result(timeout=45.0)
             if orb_ref:
                 orb_ref[0].ui_event_signal.emit({
                     "phase": "speaking",
@@ -111,6 +112,8 @@ def main() -> int:
         "toggle_vision": lambda on: server.config_store.update(screen_vision_enabled=on),
         "is_wake_running": lambda: server.voice_engine.running,
         "toggle_wake": toggle_wake,
+        "set_wake_mode": lambda m: server.config_store.update(wake_mode=m),
+        "set_pause_seconds": lambda s: server.config_store.update(speech_pause_seconds=s),
         "select_mic": select_mic,
         "select_speaker": lambda idx: server.config_store.update(output_device=idx),
         "test_voice": lambda: server.voice_engine.speak_async(f"Merhaba {server.config_store.config.user_name}, ses ve ekran sistemim hazır."),

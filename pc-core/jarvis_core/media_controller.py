@@ -24,6 +24,10 @@ logger = logging.getLogger("jarvis.media")
 _STRIP_MEDIA_WORDS = (
     r"hey\s+jarvis",
     r"jarvis",
+    r"bilgisayarda",
+    r"pc'?de",
+    r"tarayıcıda",
+    r"tarayicida",
     r"spotify'?dan",
     r"spotifidan",
     r"spotify'?da",

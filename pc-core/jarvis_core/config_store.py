@@ -23,6 +23,8 @@ class PcConfig:
     output_device: int | None = None
     orb_size: str = "normal"
     screen_vision_enabled: bool = True
+    wake_mode: str = "jarvis"
+    speech_pause_seconds: float = 3.4
 
 
 class ConfigStore:
@@ -49,6 +51,8 @@ class ConfigStore:
                     output_device=raw.get("output_device"),
                     orb_size=str(raw.get("orb_size", "normal")) if raw.get("orb_size") in ("normal", "small", "mini") else "normal",
                     screen_vision_enabled=bool(raw.get("screen_vision_enabled", True)),
+                    wake_mode=str(raw.get("wake_mode", "jarvis")) if raw.get("wake_mode") in ("jarvis", "hey_jarvis", "both") else "jarvis",
+                    speech_pause_seconds=max(1.5, min(6.0, float(raw.get("speech_pause_seconds", 3.4)))),
                 )
                 if not cfg.pair_token:
                     cfg.pair_token = secrets.token_hex(32)
@@ -74,6 +78,9 @@ class ConfigStore:
         data["user_name"] = str(data["user_name"]).strip() or "Dion"
         data["gemini_api_key"] = str(data["gemini_api_key"]).strip()
         data["wake_word_threshold"] = max(0.05, min(0.70, float(data["wake_word_threshold"])))
+        data["speech_pause_seconds"] = max(1.5, min(6.0, float(data.get("speech_pause_seconds", 3.4))))
+        if data.get("wake_mode") not in ("jarvis", "hey_jarvis", "both"):
+            data["wake_mode"] = "jarvis"
         if data["orb_size"] not in ("normal", "small", "mini"):
             data["orb_size"] = "normal"
         if not str(data["pair_token"]).strip():

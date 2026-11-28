@@ -12,8 +12,8 @@ android {
         applicationId = "com.diony.jarvis"
         minSdk = 31
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.13.0-beta"
+        versionCode = 8
+        versionName = "0.14.0-beta"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

@@ -23,7 +23,7 @@ class SpeechSessionController(context: Context) {
 
     suspend fun listenOnce(
         onPartial: (String) -> Unit = {},
-        timeoutMs: Long = 10_000L
+        timeoutMs: Long = 25_000L
     ): ListenResult = withContext(Dispatchers.Main) {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             return@withContext ListenResult.Error(-1, "Cihazda konuşma tanıma servisi bulunamadı.")
@@ -67,7 +67,9 @@ class SpeechSessionController(context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
         }
 
         recognizer.startListening(intent)

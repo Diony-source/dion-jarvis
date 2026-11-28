@@ -184,6 +184,20 @@ class JarvisOrbWindow(QWidget):
         wake_act.setChecked(self.cb["is_wake_running"]())
         wake_act.triggered.connect(lambda checked: self.cb["toggle_wake"](checked))
 
+        mode_menu = menu.addMenu("Uyandırma Kelimesi")
+        for label, key in (('Sadece "Jarvis" (Varsayılan)', "jarvis"), ('Sadece "Hey Jarvis"', "hey_jarvis"), ('Her İkisi ("Jarvis" + "Hey Jarvis")', "both")):
+            act = mode_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(cfg.wake_mode == key)
+            act.triggered.connect(lambda _=False, k=key: self.cb["set_wake_mode"](k))
+
+        pause_menu = menu.addMenu("Konuşma Es Bekleme Süresi")
+        for label, sec in (("2.5 saniye", 2.5), ("3.4 saniye (Önerilen)", 3.4), ("5.0 saniye", 5.0)):
+            act = pause_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(abs(cfg.speech_pause_seconds - sec) < 0.25)
+            act.triggered.connect(lambda _=False, s=sec: self.cb["set_pause_seconds"](s))
+
         mic_menu = menu.addMenu("Mikrofon Seç")
         for dev in list_input_devices():
             act = mic_menu.addAction(f"[{dev['index']}] {dev['name']}")

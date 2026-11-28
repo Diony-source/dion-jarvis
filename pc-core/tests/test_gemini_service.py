@@ -58,5 +58,5 @@ def test_gemini_uses_38_flash_skips_thought_and_discovers_on_404(tmp_path: Path,
     ok, msg = asyncio.run(svc.test_connection("demo-key"))
     assert ok is True
     assert msg == "Bağlantı başarılı, PC Jarvis hazır."
-    assert "gemini-flash-lite-latest:generateContent" in called_urls[0]
+    assert "gemini-3-flash-preview:generateContent" in called_urls[0]
     db.close()

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from jarvis_core.audio_routes import create_audio_router
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.config_store import ConfigStore
+from jarvis_core.desktop_agent import run_agent_turn
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.ota_routes import create_ota_router
@@ -38,6 +39,12 @@ ui_event_hook = None
 
 async def _handle_routed_voice(cmd: str, source: str) -> dict[str, Any]:
     res = await router.handle(cmd, source=source)
+    await bridge.broadcast_hud({"type": "memory_updated"})
+    return res
+
+
+async def run_voice_agent_turn(wav_bytes: bytes | None, prefilled_text: str) -> dict[str, Any]:
+    res = await run_agent_turn(wav_bytes, prefilled_text, "pc-voice", config_store, memory_db, executor, gemini, bridge)
     await bridge.broadcast_hud({"type": "memory_updated"})
     return res
 
@@ -84,6 +91,8 @@ class SettingsBody(BaseModel):
     wake_word_threshold: float | None = None
     pc_voice_enabled: bool | None = None
     screen_vision_enabled: bool | None = None
+    wake_mode: str | None = None
+    speech_pause_seconds: float | None = None
 
 
 class TestGeminiBody(BaseModel):
@@ -111,6 +120,8 @@ async def get_state() -> dict[str, Any]:
         "voice_status": voice_engine.status,
         "wake_word_threshold": config_store.config.wake_word_threshold,
         "screen_vision_enabled": config_store.config.screen_vision_enabled,
+        "wake_mode": config_store.config.wake_mode,
+        "speech_pause_seconds": config_store.config.speech_pause_seconds,
         "pending_action": router._pending_dict(),
         "notes": memory_db.list_notes(limit=20),
         "tasks": memory_db.list_tasks(include_done=True, limit=25),
@@ -157,6 +168,8 @@ async def update_settings(body: SettingsBody) -> dict[str, Any]:
         wake_word_threshold=body.wake_word_threshold,
         pc_voice_enabled=body.pc_voice_enabled,
         screen_vision_enabled=body.screen_vision_enabled,
+        wake_mode=body.wake_mode,
+        speech_pause_seconds=body.speech_pause_seconds,
     )
     return {"ok": True, "user_name": cfg.user_name, "masked_api_key": config_store.masked_key()}
 

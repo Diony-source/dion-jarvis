@@ -63,7 +63,9 @@
 
       <section class="stack">
         <div class="card">
-          <h2>Ortak Hafıza (Notlar &amp; Görevler)</h2>
+          <h2>Ortak Hafıza &amp; İkinci Beyin</h2>
+          <h3>Hatırladığım Bilgiler &amp; Tercihler</h3>
+          <ul id="factsList" class="list compact"></ul>
           <h3>Notlar</h3>
           <ul id="notesList" class="list compact"></ul>
           <h3>Görevler</h3>
@@ -89,6 +91,20 @@
           </label>
           <label>Hoparlör / Kulaklık
             <select id="speakerSelect" style="width:100%;margin-top:5px;background:#0a0e14;color:#f1f5f9;border:1px solid #243244;border-radius:10px;padding:8px;"></select>
+          </label>
+          <label>Uyandırma Kelimesi
+            <select id="wakeModeSelect" style="width:100%;margin-top:5px;background:#0a0e14;color:#f1f5f9;border:1px solid #243244;border-radius:10px;padding:8px;">
+              <option value="jarvis">Sadece "Jarvis" (Varsayılan)</option>
+              <option value="hey_jarvis">Sadece "Hey Jarvis"</option>
+              <option value="both">Her İkisi ("Jarvis" + "Hey Jarvis")</option>
+            </select>
+          </label>
+          <label>Konuşma Arası Bekleme Süresi
+            <select id="pauseSecSelect" style="width:100%;margin-top:5px;background:#0a0e14;color:#f1f5f9;border:1px solid #243244;border-radius:10px;padding:8px;">
+              <option value="2.5">2.5 saniye</option>
+              <option value="3.4">3.4 saniye (Önerilen)</option>
+              <option value="5.0">5.0 saniye</option>
+            </select>
           </label>
           <p id="settingsFeedback" class="feedback"></p>
           <div class="pair-meta" id="pairMeta"></div>

@@ -1,15 +1,63 @@
-"""Executes multimodal voice/screen turns with multi-tool dispatch, clicks, and memory."""
+"""Executes VAD capture and multimodal voice/screen turns through the multi-step desktop agent."""
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any, Awaitable, Callable
 
+import numpy as np
+import sounddevice as sd
+
+from jarvis_core.audio_io import adaptive_threshold, auto_pick_live_mic
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
-from jarvis_core.screen_actor import get_active_window_title, perform_screen_action
-from jarvis_core.screen_vision import MonitorRect, capture_cursor_monitor
+from jarvis_core.mic_stream import MicStream
+
+
+def play_wake_beep() -> None:
+    try:
+        import winsound
+        winsound.Beep(760, 65)
+    except Exception:
+        pass
+
+
+def capture_vad_speech(
+    configured_mic: int | None,
+    pause_seconds: float,
+    is_ptt_active: Callable[[], bool],
+    on_level: Callable[[float], None],
+) -> tuple[list[np.ndarray], int, bool]:
+    threading.Thread(target=play_wake_beep, daemon=True).start()
+    mic_idx = auto_pick_live_mic(configured_mic)
+    sr = int(sd.query_devices(mic_idx, "input")["default_samplerate"])
+    block = int(sr * 0.08)
+    silence_limit = max(25, int(pause_seconds / 0.08))
+    chunks, noise_levels, speech_thr = [], [], 200.0
+    heard_speech, silence_frames, start_wait = False, 0, 100
+    with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
+        for i in range(560):
+            if is_ptt_active():
+                return [], sr, False
+            data, _ = stream.read(block)
+            mono = data[:, 0].copy()
+            chunks.append(mono)
+            rms = float(np.sqrt(np.mean(mono.astype(np.float32) ** 2)))
+            if i < 3:
+                noise_levels.append(rms)
+                speech_thr = max(160.0, adaptive_threshold(noise_levels) * 0.85)
+            on_level(min(1.0, rms / 5500.0))
+            if rms > speech_thr:
+                heard_speech, silence_frames = True, 0
+            elif heard_speech:
+                silence_frames += 1
+                if silence_frames >= silence_limit:
+                    break
+            elif i >= start_wait:
+                break
+    return chunks, sr, heard_speech
 
 
 def run_voice_turn(
@@ -21,53 +69,23 @@ def run_voice_turn(
     on_route_command: Callable[[str, str], Awaitable[dict[str, Any]]],
     loop: asyncio.AbstractEventLoop | None,
 ) -> dict[str, Any]:
-    cfg = config_store.config
-    shot_jpeg: bytes | None = None
-    mon_rect: MonitorRect | None = None
-    if cfg.screen_vision_enabled:
-        shot_jpeg, mon_rect = capture_cursor_monitor()
-    active_win = get_active_window_title()
+    if wav_bytes is None and prefilled_text.strip() and loop is not None:
+        fut = asyncio.run_coroutine_threadsafe(on_route_command(prefilled_text.strip(), "pc-voice"), loop)
+        routed = fut.result(timeout=45.0)
+        return {
+            "transcript": prefilled_text.strip(),
+            "reply": str(routed.get("reply") or ""),
+            "pending": routed.get("pending"),
+            "point_px": routed.get("point_px"),
+        }
 
-    try:
-        if prefilled_text.strip():
-            res = asyncio.run(gemini.ask_structured(cfg.gemini_api_key, cfg.user_name, prefilled_text.strip(), screenshot_jpeg=shot_jpeg, active_window=active_win))
-            res["transcript"] = prefilled_text.strip()
-        else:
-            res = asyncio.run(gemini.ask_multimodal_voice(cfg.gemini_api_key, cfg.user_name, wav_bytes or b"", screenshot_jpeg=shot_jpeg, active_window=active_win))
-    except Exception as exc:
-        res = {"transcript": prefilled_text, "route_commands": [], "screen_action": "none", "point_norm": None, "remember_facts": [], "reply": f"Bağlantı hatası: {exc}"}
+    from jarvis_core import server
 
-    facts = res.get("remember_facts") or []
-    if facts:
-        memory_db.upsert_facts(facts)
+    if loop is not None:
+        fut = asyncio.run_coroutine_threadsafe(
+            server.run_voice_agent_turn(wav_bytes, prefilled_text),
+            loop,
+        )
+        return fut.result(timeout=45.0)
 
-    transcript = str(res.get("transcript") or prefilled_text or "").strip()
-    cmds = [str(c).strip() for c in (res.get("route_commands") or []) if str(c).strip()]
-    reply = str(res.get("reply") or "").strip()
-    pending = None
-
-    point_px = None
-    pt = res.get("point_norm")
-    screen_action = str(res.get("screen_action", "none")).lower()
-    if pt and mon_rect:
-        point_px = mon_rect.map_normalized_point(pt[0], pt[1])
-        if screen_action in ("click", "double_click"):
-            ok, msg = perform_screen_action(screen_action, point_px[0], point_px[1], context_text=transcript)
-            if not ok and msg:
-                reply = msg
-
-    if cmds and loop:
-        replies: list[str] = []
-        for cmd in cmds[:3]:
-            fut = asyncio.run_coroutine_threadsafe(on_route_command(cmd, "pc-voice"), loop)
-            routed = fut.result(timeout=20.0)
-            if routed.get("reply"):
-                replies.append(str(routed["reply"]))
-            if routed.get("pending"):
-                pending = routed["pending"]
-        if replies:
-            reply = " ".join(replies)
-    elif transcript:
-        memory_db.log_conversation("pc-voice", transcript, reply)
-
-    return {"transcript": transcript, "reply": reply, "pending": pending, "point_px": point_px}
+    return asyncio.run(server.run_voice_agent_turn(wav_bytes, prefilled_text))

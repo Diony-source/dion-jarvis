@@ -18,11 +18,14 @@ async function refreshState() {
   voicePill.classList.toggle('ok', Boolean(data.voice_running));
 
   qs('userNameInput').value = data.user_name || 'Dion';
+  if (qs('wakeModeSelect') && data.wake_mode) qs('wakeModeSelect').value = data.wake_mode;
+  if (qs('pauseSecSelect') && data.speech_pause_seconds) qs('pauseSecSelect').value = String(Number(data.speech_pause_seconds).toFixed(1));
   qs('maskedKeyLabel').textContent = data.masked_api_key || '-';
   qs('pairMeta').textContent = `Eşleştirme Kodu (Token): ${data.pair_token}`;
 
   renderPending(data.pending_action);
   renderHistory(data.history || []);
+  renderFacts(data.facts || []);
   renderNotes(data.notes || []);
   renderTasks(data.tasks || []);
   await refreshAudioDevices();
@@ -77,6 +80,17 @@ function renderHistory(items) {
   }
   if (items.length > 0) {
     qs('lastReply').textContent = items[0].jarvis_reply;
+  }
+}
+
+function renderFacts(facts) {
+  const ul = qs('factsList');
+  if (!ul) return;
+  ul.innerHTML = '';
+  for (const f of facts) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span><strong>${escapeHtml(f.key)}:</strong> ${escapeHtml(f.value)}</span>`;
+    ul.appendChild(li);
   }
 }
 
@@ -153,6 +167,8 @@ qs('saveSettingsBtn').addEventListener('click', async () => {
   const payload = {
     user_name: qs('userNameInput').value.trim(),
     gemini_api_key: qs('apiKeyInput').value.trim() || null,
+    wake_mode: qs('wakeModeSelect')?.value || null,
+    speech_pause_seconds: qs('pauseSecSelect') ? Number(qs('pauseSecSelect').value) : null,
   };
   const res = await fetch('/api/settings', {
     method: 'POST',

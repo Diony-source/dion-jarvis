@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import subprocess
 import threading
+import time
 import wave
 from typing import Any, Callable
 
@@ -136,18 +138,25 @@ class TtsPlayer:
         self.on_level = on_level
         self._stop_flag = threading.Event()
         self._play_lock = threading.Lock()
+        self._sapi_proc: subprocess.Popen[bytes] | None = None
         self.is_speaking: bool = False
         self.current_text: str = ""
 
     def stop_speaking(self) -> None:
         self._stop_flag.set()
+        proc = self._sapi_proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
         self.is_speaking = False
         if self.on_level:
             self.on_level(0.0)
 
     def speak_blocking(self, text: str) -> None:
-        clean = text.strip()
-        if not clean:
+        clean = re.sub(r"[\x00-\x1f\x7f]+", " ", text).strip()
+        if not clean or not re.search(r"\w", clean):
             return
         with self._play_lock:
             self._stop_flag.clear()
@@ -188,14 +197,25 @@ class TtsPlayer:
         chunks = [item["data"] async for item in comm.stream() if item["type"] == "audio"]
         return b"".join(chunks)
 
-    @staticmethod
-    def _fallback_sapi(text: str) -> None:
+    def _fallback_sapi(self, text: str) -> None:
         safe = text.replace("'", " ")
         cmd = f"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{safe}')"
         try:
-            subprocess.run(["powershell", "-NoProfile", "-Command", cmd], timeout=12, check=False)
+            proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-Command", cmd],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            self._sapi_proc = proc
+            deadline = time.monotonic() + 20.0
+            while proc.poll() is None and time.monotonic() < deadline:
+                if self._stop_flag.is_set():
+                    proc.kill()
+                    break
+                time.sleep(0.05)
         except (OSError, subprocess.SubprocessError):
             pass
+        finally:
+            self._sapi_proc = None
 
 
 def adaptive_threshold(noise_rms_samples: list[float]) -> float:

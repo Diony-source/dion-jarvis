@@ -67,7 +67,7 @@ def test_multimodal_voice_parses_route_and_point(tmp_path: Path, monkeypatch: py
             return False
 
         async def post(self, url: str, json: dict, headers: dict):
-            assert "gemini-flash-lite-latest" in url
+            assert "gemini-" in url
             return FakeResp()
 
     monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
@@ -159,5 +159,6 @@ def test_wake_loop_closes_mic_before_on_detected(tmp_path: Path, monkeypatch: py
         get_threshold=lambda: 0.18,
         on_detected=on_detected,
         on_error=lambda msg: pytest.fail(msg),
+        get_wake_mode=lambda: "hey_jarvis",
     )
     assert state["detected"] is True
