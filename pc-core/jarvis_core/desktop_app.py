@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import uvicorn
 from PyQt6.QtWidgets import QApplication
@@ -30,7 +32,26 @@ def _free_stale_port(port: int) -> None:
         pass
 
 
+def _redirect_console_if_hidden() -> None:
+    if sys.stdout is None or sys.stderr is None:
+        data_dir = Path(__file__).resolve().parent.parent / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        log_file = open(data_dir / "jarvis.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+            stream=sys.stderr,
+            force=False,
+        )
+
+
 def main() -> int:
+    _redirect_console_if_hidden()
     port = server.config_store.config.port
     _free_stale_port(port)
 
