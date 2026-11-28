@@ -189,3 +189,10 @@ class TtsPlayer:
             subprocess.run(["powershell", "-NoProfile", "-Command", cmd], timeout=12, check=False)
         except (OSError, subprocess.SubprocessError):
             pass
+
+
+def adaptive_threshold(noise_rms_samples: list[float]) -> float:
+    if not noise_rms_samples:
+        return 220.0
+    noise_rms = float(sum(noise_rms_samples) / len(noise_rms_samples))
+    return max(220.0, noise_rms * 3.0)

@@ -18,7 +18,7 @@ class PcConfig:
     port: int = 8765
     pair_token: str = ""
     wake_word_threshold: float = 0.18
-    pc_voice_enabled: bool = False
+    pc_voice_enabled: bool = True
     input_device: int | None = None
     output_device: int | None = None
     orb_size: str = "normal"
@@ -44,7 +44,7 @@ class ConfigStore:
                     port=int(raw.get("port", 8765)),
                     pair_token=str(raw.get("pair_token", "")).strip(),
                     wake_word_threshold=float(raw.get("wake_word_threshold", 0.18)),
-                    pc_voice_enabled=bool(raw.get("pc_voice_enabled", False)),
+                    pc_voice_enabled=bool(raw.get("pc_voice_enabled", True)),
                     input_device=raw.get("input_device"),
                     output_device=raw.get("output_device"),
                     orb_size=str(raw.get("orb_size", "normal")) if raw.get("orb_size") in ("normal", "small", "mini") else "normal",

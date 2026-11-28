@@ -44,6 +44,7 @@ def run_onnx_wake_loop(
     mel_buf = np.zeros((0, 32), dtype=np.float32)
     emb_buf = np.zeros((16, 96), dtype=np.float32)
     cooldown_until = 0.0
+    detected = False
 
     while not stop_event.is_set():
         if is_paused():
@@ -65,9 +66,14 @@ def run_onnx_wake_loop(
                     now = time.monotonic()
                     if score >= get_threshold() and now >= cooldown_until:
                         cooldown_until = now + 3.5
-                        stream.stop()
-                        on_detected()
+                        detected = True
                         break
+            if detected:
+                detected = False
+                mel_buf = np.zeros((0, 32), dtype=np.float32)
+                emb_buf = np.zeros((16, 96), dtype=np.float32)
+                on_detected()
         except Exception as exc:
+            detected = False
             logger.warning("Wake loop audio warning: %s", exc)
             stop_event.wait(0.8)

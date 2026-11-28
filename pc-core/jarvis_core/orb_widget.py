@@ -179,7 +179,7 @@ class JarvisOrbWindow(QWidget):
         vis_act.setChecked(cfg.screen_vision_enabled)
         vis_act.triggered.connect(lambda checked: self.cb["toggle_vision"](checked))
 
-        wake_act = menu.addAction('Eller Serbest "Hey Jarvis"')
+        wake_act = menu.addAction('Eller Serbest "Jarvis" (Her zaman dinle)')
         wake_act.setCheckable(True)
         wake_act.setChecked(self.cb["is_wake_running"]())
         wake_act.triggered.connect(lambda checked: self.cb["toggle_wake"](checked))

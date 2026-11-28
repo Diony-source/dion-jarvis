@@ -105,3 +105,59 @@ def test_mic_stream_callback_reads_exact_frames(monkeypatch: pytest.MonkeyPatch)
         assert data.shape == (320, 1)
         assert data.dtype == np.int16
         assert int(data[0, 0]) == 1000
+
+
+def test_wake_loop_closes_mic_before_on_detected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    from jarvis_core import wake_loop
+
+    class FakeSession:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def get_inputs(self):
+            return [type("Inp", (), {"name": "x"})()]
+
+        def run(self, _out, _feed):
+            if "melspectrogram" in self.path:
+                return [np.zeros((76, 32), dtype=np.float32)]
+            if "embedding_model" in self.path:
+                return [np.zeros((1, 96), dtype=np.float32)]
+            return [np.array([[0.9]], dtype=np.float32)]
+
+    state = {"closed": False, "detected": False}
+
+    class FakeMicStream:
+        def __init__(self, **_kwargs) -> None:
+            state["closed"] = False
+
+        def __enter__(self):
+            return self
+
+        def read(self, frames: int):
+            return np.zeros((frames, 1), dtype=np.int16), False
+
+        def __exit__(self, *args) -> None:
+            state["closed"] = True
+
+    stop_ev = threading.Event()
+    monkeypatch.setattr(wake_loop.ort, "InferenceSession", FakeSession)
+    monkeypatch.setattr(wake_loop, "MicStream", FakeMicStream)
+    monkeypatch.setattr(wake_loop, "auto_pick_live_mic", lambda _c: None)
+    monkeypatch.setattr(wake_loop.sd, "query_devices", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("no dev")))
+
+    def on_detected() -> None:
+        assert state["closed"] is True
+        state["detected"] = True
+        stop_ev.set()
+
+    wake_loop.run_onnx_wake_loop(
+        assets_dir=tmp_path,
+        stop_event=stop_ev,
+        is_paused=lambda: False,
+        get_configured_mic=lambda: None,
+        get_threshold=lambda: 0.18,
+        on_detected=on_detected,
+        on_error=lambda msg: pytest.fail(msg),
+    )
+    assert state["detected"] is True

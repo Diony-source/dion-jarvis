@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable
 import numpy as np
 import sounddevice as sd
 
-from jarvis_core.audio_io import TtsPlayer, auto_pick_live_mic, pcm16_to_wav_bytes, resample_mono_int16
+from jarvis_core.audio_io import TtsPlayer, adaptive_threshold, auto_pick_live_mic, pcm16_to_wav_bytes, resample_mono_int16
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
@@ -148,19 +148,24 @@ class PcVoiceEngine:
             sr = int(sd.query_devices(mic_idx, "input")["default_samplerate"])
             block = int(sr * 0.08)
             chunks: list[np.ndarray] = []
+            noise_levels: list[float] = []
+            speech_thr = 220.0
             heard_speech = False
             silence_frames = 0
             max_frames = int(7.5 / 0.08)
             with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
-                for _ in range(max_frames):
+                for i in range(max_frames):
                     if self._ptt_active.is_set():
                         return
                     data, _ = stream.read(block)
                     mono = data[:, 0].copy()
                     chunks.append(mono)
                     rms = float(np.sqrt(np.mean(mono.astype(np.float32) ** 2)))
+                    if i < 3:
+                        noise_levels.append(rms)
+                        speech_thr = adaptive_threshold(noise_levels)
                     self._emit({"mic_level": min(1.0, rms / 5500.0)})
-                    if rms > 350.0:
+                    if rms > speech_thr:
                         heard_speech = True
                         silence_frames = 0
                     elif heard_speech:
