@@ -17,7 +17,7 @@ object IncomingCallStore {
 class IncomingCallAnnouncer(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onCallStateChanged: (Int) -> Unit
+    private val onStateChanged: (Int) -> Unit
 ) {
 
     private val telephonyManager = context.getSystemService(TelephonyManager::class.java)
@@ -39,7 +39,7 @@ class IncomingCallAnnouncer(
                 } else if (state == TelephonyManager.CALL_STATE_IDLE) {
                     SpeakerRouteCoordinator.clearPending()
                 }
-                onCallStateChanged(state)
+                onStateChanged(state)
             }
         }
         try {
