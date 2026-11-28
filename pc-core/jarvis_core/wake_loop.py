@@ -13,6 +13,7 @@ import onnxruntime as ort
 import sounddevice as sd
 
 from jarvis_core.audio_io import auto_pick_live_mic, resample_mono_int16
+from jarvis_core.mic_stream import MicStream
 
 logger = logging.getLogger("jarvis.wake")
 
@@ -49,7 +50,7 @@ def run_onnx_wake_loop(
             stop_event.wait(0.15)
             continue
         try:
-            with sd.InputStream(samplerate=sr, channels=1, dtype="int16", device=mic_idx, blocksize=block) as stream:
+            with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
                 while not stop_event.is_set() and not is_paused():
                     chunk, _ = stream.read(block)
                     pcm_16k = resample_mono_int16(chunk[:, 0], sr, 16000)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import subprocess
 import threading
 import wave
@@ -14,19 +15,41 @@ import miniaudio
 import numpy as np
 import sounddevice as sd
 
+logger = logging.getLogger("jarvis.audio")
+
+_EXCLUDED_INPUT_KEYWORDS = (
+    "stereo",
+    "karışım",
+    "karisim",
+    "mix",
+    "hat giri",
+    "line in",
+    "eşleştirici",
+    "mapper",
+    "birincil ses yakalama",
+)
+
+
+def _is_excluded_input_name(name: str) -> bool:
+    low = name.lower()
+    return any(kw in low for kw in _EXCLUDED_INPUT_KEYWORDS)
+
 
 def list_input_devices() -> list[dict[str, Any]]:
     devices = sd.query_devices()
     mme = [
         {"index": i, "name": d["name"], "samplerate": int(d["default_samplerate"])}
         for i, d in enumerate(devices)
-        if d["hostapi"] == 0 and d["max_input_channels"] > 0
+        if d["hostapi"] == 0 and d["max_input_channels"] > 0 and not _is_excluded_input_name(d["name"])
     ]
     seen_prefixes = {item["name"][:22].lower() for item in mme}
     extras = [
         {"index": i, "name": d["name"], "samplerate": int(d["default_samplerate"])}
         for i, d in enumerate(devices)
-        if d["hostapi"] == 3 and d["max_input_channels"] > 0 and d["name"][:22].lower() not in seen_prefixes
+        if d["hostapi"] == 3
+        and d["max_input_channels"] > 0
+        and not _is_excluded_input_name(d["name"])
+        and d["name"][:22].lower() not in seen_prefixes
     ]
     return mme + extras
 
@@ -66,22 +89,33 @@ def probe_mic_rms(device_index: int | None, duration_sec: float = 0.16) -> float
         sr = int(info["default_samplerate"])
         rec = sd.rec(int(sr * duration_sec), samplerate=sr, channels=1, dtype="float32", device=device_index)
         sd.wait()
-        return float(np.sqrt(np.mean(rec ** 2)))
-    except Exception:
+        arr = np.nan_to_num(rec.astype(np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        rms = float(np.sqrt(np.mean(arr * arr)))
+        if not np.isfinite(rms) or rms > 1.5:
+            return -1.0
+        return rms
+    except Exception as exc:
+        logger.debug("Mic probe failed for device %s: %s", device_index, exc)
         return -1.0
 
 
 def auto_pick_live_mic(configured_idx: int | None) -> int | None:
     if configured_idx is not None:
         try:
-            if sd.query_devices(configured_idx)["max_input_channels"] > 0:
+            dev_info = sd.query_devices(configured_idx)
+            if dev_info["max_input_channels"] > 0 and not _is_excluded_input_name(dev_info["name"]):
                 return configured_idx
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Configured mic %s unavailable: %s", configured_idx, exc)
 
     default_idx = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else None
     if default_idx is not None and default_idx >= 0:
-        if probe_mic_rms(default_idx) >= 0.00008:
+        try:
+            def_name = sd.query_devices(default_idx)["name"]
+        except Exception as exc:
+            logger.debug("Default mic query failed: %s", exc)
+            def_name = ""
+        if def_name and not _is_excluded_input_name(def_name) and probe_mic_rms(default_idx) >= 0.00008:
             return int(default_idx)
 
     best_idx = default_idx if (default_idx is not None and default_idx >= 0) else None

@@ -77,3 +77,31 @@ def test_multimodal_voice_parses_route_and_point(tmp_path: Path, monkeypatch: py
     assert res["point_norm"] == [420, 180]
     assert res["reply"] == "Eren abini arıyorum."
     db.close()
+
+
+def test_mic_stream_callback_reads_exact_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jarvis_core import mic_stream
+
+    class FakeInputStream:
+        def __init__(self, *, samplerate: int, channels: int, dtype: str, device: int | None, blocksize: int, callback) -> None:
+            del samplerate, channels, dtype, device, blocksize
+            self._cb = callback
+
+        def start(self) -> None:
+            chunk = np.full((160, 1), 1000, dtype=np.int16)
+            for _ in range(3):
+                self._cb(chunk, 160, None, None)
+
+        def stop(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(mic_stream.sd, "InputStream", FakeInputStream)
+    with mic_stream.MicStream(device=None, samplerate=16000, blocksize=160) as stream:
+        data, overflowed = stream.read(320)
+        assert not overflowed
+        assert data.shape == (320, 1)
+        assert data.dtype == np.int16
+        assert int(data[0, 0]) == 1000

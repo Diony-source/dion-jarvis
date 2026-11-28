@@ -15,6 +15,7 @@ from jarvis_core.audio_io import TtsPlayer, auto_pick_live_mic, pcm16_to_wav_byt
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
+from jarvis_core.mic_stream import MicStream
 from jarvis_core.screen_vision import MonitorRect, capture_cursor_monitor
 from jarvis_core.wake_loop import run_onnx_wake_loop
 
@@ -125,7 +126,7 @@ class PcVoiceEngine:
         self._ptt_rate = sr
         block = max(256, int(sr * 0.05))
         try:
-            with sd.InputStream(samplerate=sr, channels=1, dtype="int16", device=mic_idx, blocksize=block) as stream:
+            with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
                 while self._ptt_active.is_set():
                     data, _ = stream.read(block)
                     mono = data[:, 0].copy()
@@ -150,7 +151,7 @@ class PcVoiceEngine:
             heard_speech = False
             silence_frames = 0
             max_frames = int(7.5 / 0.08)
-            with sd.InputStream(samplerate=sr, channels=1, dtype="int16", device=mic_idx, blocksize=block) as stream:
+            with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
                 for _ in range(max_frames):
                     if self._ptt_active.is_set():
                         return
