@@ -1,24 +1,90 @@
-# Dion Jarvis — PC + Android Birleşik Kurulum Rehberi
+# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.12.0-beta`)
 
-## 1. PC Tarafı (Masaüstü Yüzen JARVIS Küresi + Ortak Hafıza)
-1. **Tailscale (Dışarıdan/Arabadan PC'ye Bağlanmak İçin):** Başlat menüsünden **Tailscale**'i aç ve Google/Microsoft hesabınla giriş yap.
-2. **PC Jarvis'i Başlat:** [JARVIS_PC_BASLAT.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/JARVIS_PC_BASLAT.bat) dosyasına çift tıkla. Sağ altta yüzen ışıklı **JARVIS Küresi** açılır (sürükleyip istediğin yere koyabilirsin).
-3. **Nasıl Konuşursun?**
-   - **`Ctrl + Alt` (Basılı Tut & Konuş):** Basılı tutarken konuş, bıraktığın an Jarvis ekranını görüp sesli yanıtlar! Jarvis konuşurken tekrar `Ctrl + Alt` basarsan hemen susup seni dinler.
-   - **`Ctrl + Shift` (veya Küreye Çift Tık):** Hızlı yazma kutusunu açar/kapatır.
-   - **Sağ Tık Menüsü:** Küre boyutu (`Normal / Küçük / Mini`), **Ekran Görüşü**, **Eller Serbest "Hey Jarvis"**, **Mikrofon / Hoparlör Seçimi** (ör. Corsair veya Webcam mikrofonu), **Sesi Test Et** ve **Web Kontrol Paneli (`http://127.0.0.1:8765`)**.
-4. **Telefon Eşleştirme Dosyası:** Web Kontrol Panelinden ücretsiz Google AI Studio (`aistudio.google.com/apikey`) anahtarını kaydet → **"Telefon Dosyası İndir"** (`jarvis-config.json`) butonuna basıp telefonuna at.
+Hiç teknik bilgin olmasa bile bu sırayı takip ederek hem PC hem Android telefonunu 5 dakikada bağlayabilirsin.
 
-## 2. Telefon Tarafı (Redmi Note 13 HyperOS & Redmi Note 11 Pro MIUI 14)
-1. [Jarvis-beta.apk](file:///c:/Users/Diony/Desktop/dion-jarvis/Jarvis-beta.apk) (`v0.11.0-beta`) dosyasını telefona kur.
-2. Arabadan/dışarıdan evdeki PC'ye erişim için telefona **Tailscale** kurup **aynı hesapla** giriş yap.
-3. Jarvis uygulamasında **Kurulum → Dosyadan İçe Aktar** deyip PC'den indirdiğin `jarvis-config.json` dosyasını seç (`PC Bağlı` ışığı yeşil yanar).
-4. **İzinler** sekmesinden 5 izni ve Xiaomi **Otomatik Başlat** / **Kilit Ekranında Göster** izinlerini aç.
+---
 
-## 3. Arkadaşına Paylaşırken
-- Kendi PC'ni paylaşmak istemiyorsan arkadaşına yalnızca `Jarvis-beta.apk` + [jarvis-kurulum-ornegi.json](file:///c:/Users/Diony/Desktop/dion-jarvis/jarvis-kurulum-ornegi.json) at; kendi Gemini anahtarını girip kullanır.
-- Arkadaşın da kendi PC'sinde yüzen JARVIS küresini kullanmak isterse bu klasörü (`JARVIS_PC_BASLAT.bat` dahil) çalıştırabilir.
+## 0. Neler Lazım?
+- **1 adet Windows PC** (bu klasör masaüstünde hazır).
+- **1 adet Android telefon** (Redmi Note 13 HyperOS / Redmi Note 11 Pro MIUI veya herhangi bir Android).
+- **1 adet USB kablo** (kolay tek tık kurulum için).
+- **1 adet Google hesabı** (ücretsiz Gemini anahtarı ve Tailscale için).
 
-## 4. Güvenlik Kalkanı (PC Yetkileri)
-- `C:\Windows\System32`, `Program Files`, disk formatlama, `HKLM` ve kök dizin silme komutları **kesin engellidir**.
-- PC kapatma veya PowerShell komutu çalıştırma gibi kritik işlemler her zaman senin **"Onayla"** demeni bekler.
+---
+
+## 1. Ücretsiz Gemini Anahtarını Al (2 Dakika)
+1. Tarayıcıdan şuraya git: https://aistudio.google.com/apikey
+2. Google hesabınla giriş yap → sağ üstte **Create API key** butonuna bas → çıkan anahtarı **Copy** ile kopyala.
+
+---
+
+## 2. PC Kurulumu (Yüzen JARVIS Küresi)
+1. [JARVIS_PC_BASLAT.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/JARVIS_PC_BASLAT.bat) dosyasına çift tıkla.
+2. Siyah pencere kapanır ve ekranının sağ altında mavi **JARVIS Küresi** açılır (sürükleyip istediğin yere koyabilirsin).
+3. **Konuşma yolları:**
+   - **"Jarvis"** veya **"Hey Jarvis"** de: kendiliğinden dinlemeye geçer.
+   - **`Ctrl + Alt` basılı tut → konuş → bırak:** Anında ekranını görüp sesli cevap verir (Jarvis konuşurken basarsan sözünü keser).
+   - **`Ctrl + Shift`** (veya küreye çift tık): Hızlı yazma kutusunu açar.
+4. Küreye **sağ tıkla → Web Kontrol Panelini Aç** (`http://127.0.0.1:8765`).
+5. 1. adımda kopyaladığın **Gemini API Anahtarı**nı yapıştır ve **Kaydet**'e bas.
+6. Mikrofon seçimi için küreye **sağ tıkla → Mikrofon Seç** üzerinden kullandığın mikrofonu seç (ör. `Logitech Webcam C925e` veya kulaklık).
+
+---
+
+## 3. Tailscale Kurulumu (Evin Dışından / Arabadan PC'ye Bağlanmak İçin)
+Ev Wi-Fi'ındayken gerekmez ama dışarıdayken de telefonunun evdeki PC'ye ulaşması için şarttır (tamamen ücretsiz):
+1. **PC'ye kur:** https://tailscale.com/download/windows → indirip kur, Google/Microsoft hesabınla giriş yap (`Connected` yazmalı).
+2. **Telefona kur:** https://play.google.com/store/apps/details?id=com.tailscale.ipn → kur, **PC ile AYNI hesapla** giriş yap ve anahtarı aç (`Connected` olmalı).
+
+---
+
+## 4. Telefona Kurulum (İki Yoldan Birini Seç)
+
+### 4A. KOLAY YOL — USB Kablo ile Tek Tık (Önerilen, "Kısıtlanmış Ayar" Çıkmaz)
+Bu yol uygulamayı kurar, Play Protect ve "Kısıtlanmış ayar" engelini aşar, neredeyse tüm izinleri kendi verir:
+
+1. **Telefonda Geliştirici Seçeneklerini Aç (1 kere yapılır):**
+   - **Ayarlar → Telefon hakkında** gir.
+   - **OS sürümü** (HyperOS) veya **MIUI sürümü** yazısına art arda **7 kez** dokun ("Artık geliştiricisiniz" yazar).
+   - **Ayarlar → Ek ayarlar → Geliştirici seçenekleri** menüsüne gir ve şu 3 ayarı aç:
+     1. **USB hata ayıklama** → Açık
+     2. **USB üzerinden yükle** → Açık *(Xiaomi bu adımda SIM kart ve Mi hesabı girişi isteyebilir)*
+     3. **USB hata ayıklama (Güvenlik ayarları)** → Açık
+2. PC'de [JARVIS_PC_BASLAT.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/JARVIS_PC_BASLAT.bat) açık olsun.
+3. Telefonu USB kablo ile PC'ye bağla; telefon ekranında çıkan **"USB hata ayıklamaya izin ver"** uyarısında **İzin ver**'e dokun.
+4. PC'de [TELEFON_USB_KURULUM.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/TELEFON_USB_KURULUM.bat) dosyasına çift tıkla; işlem bitince telefonunda Jarvis otomatik açılır ve ayar dosyan `İndirilenler` klasörüne atılmış olur.
+
+---
+
+### 4B. KABLOSUZ YOL — USB Olmadan Telefona Kurulum
+1. [Jarvis-beta.apk](file:///c:/Users/Diony/Desktop/dion-jarvis/Jarvis-beta.apk) (`v0.12.0-beta`) dosyasını WhatsApp (kendine mesaj) veya USB ile telefona atıp dokunarak kur.
+2. **Play Protect uyarısı çıkarsa:** **Daha fazla ayrıntı → Yine de yükle** de. Çıkmazsa: **Play Store → Profil → Play Protect → Ayarlar (dişli) → Uygulamaları tara** geçici kapatıp kur, sonra tekrar aç.
+3. Jarvis'i ilk açtığında çıkan mikrofon, arama, rehber, bildirim izinlerine sırayla **İzin ver** de; **Kurulum Sihirbazı** seni eksik izinlere götürecektir.
+4. **Bildirim Erişimi veya Hoparlör Asistanı'nda "Kısıtlanmış ayar" derse:**
+   *(Redmi Note 13 HyperOS & Redmi Note 11 Pro MIUI 14 ikisinde de aynı yerdedir)*
+   1. Önce açmaya çalıştığın sayfada Jarvis düğmesine **1 kez** dokun ("Kısıtlanmış ayar" uyarısı görünsün).
+   2. Geri gelip sihirbazda/kartta **Uygulama Bilgisi** butonuna bas *(veya **Ayarlar → Uygulamalar → Jarvis**)*.
+   3. Ekranın **sağ üst köşesindeki `⋮` (üç nokta)** simgesine dokun → **Kısıtlanmış ayarlara izin ver** de.
+   4. Tekrar Jarvis → **İzinler** sekmesinden **WhatsApp Bildirim Okuyucu** ve **Hoparlör Asistanı** anahtarlarını aç.
+
+---
+
+## 5. PC Beyin Köprüsü'nü Bağlama (Telefon + PC Tek Beyin)
+1. PC'de küreye sağ tık → **Web Kontrol Panelini Aç** → **"Telefon Dosyası İndir"** butonuna bas (`jarvis-config.json` iner; 4A USB yolunu kullandıysan bu dosya telefonunun **İndirilenler** klasörüne zaten otomatik kopyalandı).
+2. Kablosuz yoldaysan `jarvis-config.json` dosyasını WhatsApp'ta kendine atıp telefona indir.
+3. Telefonda Jarvis uygulamasını aç → alt menüden **Kurulum** sekmesine gir.
+4. **Dosyadan İçe Aktar** butonuna bas → İndirilenler'den `jarvis-config.json` dosyasını seç.
+5. `Komuta` sekmesinde **PC Bağlı** rozeti yeşil yandığında telefonun ve PC'n artık ortak hafıza ve komutla tek beyin gibi çalışır.
+
+---
+
+## 6. Sorun Giderme
+- **PC Bağlı yeşil yanmıyorsa:** PC'de Jarvis'in açık olduğundan, aynı Wi-Fi'da olduğundan veya dışarıdaysan her iki cihazda Tailscale'in **Connected** göründüğünden emin ol. Sonra **Kurulum → PC Bağlantısını Kaydet & Bağlan** butonuna bas.
+- **PC mikrofondan ses almıyorsa:** Küreye sağ tık → **Mikrofon Seç** listesinden doğru mikrofonu seç.
+- **PC tarafında hata detayı görmek istersen:** [jarvis.log](file:///c:/Users/Diony/Desktop/dion-jarvis/pc-core/data/jarvis.log) dosyasına bakabilir veya canlı konsol için [JARVIS_PC_HATA_AYIKLAMA.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/JARVIS_PC_HATA_AYIKLAMA.bat) çalıştırabilirsin.
+
+---
+
+## 7. Arkadaş Paylaşımı & Güvenlik Kalkanı
+- **Arkadaşın kullanacaksa:** Kendi PC'ni paylaşmak istemiyorsan ona sadece [Jarvis-beta.apk](file:///c:/Users/Diony/Desktop/dion-jarvis/Jarvis-beta.apk) + [jarvis-kurulum-ornegi.json](file:///c:/Users/Diony/Desktop/dion-jarvis/jarvis-kurulum-ornegi.json) at; kendi Gemini anahtarını girip kullanır.
+- **Güvenlik:** PC'de `C:\Windows\System32`, `Program Files`, disk formatlama ve `HKLM` kayıt defteri işlemleri **kesin engellidir**; PC kapatma ve PowerShell gibi kritik komutlar ise mutlaka senin **Onayla** demeni bekler.

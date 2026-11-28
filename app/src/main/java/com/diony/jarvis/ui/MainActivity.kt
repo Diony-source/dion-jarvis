@@ -2,7 +2,6 @@ package com.diony.jarvis.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
@@ -24,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.diony.jarvis.JarvisApp
 import com.diony.jarvis.config.ConfigFileManager
+import com.diony.jarvis.system.PermissionStatus
 import com.diony.jarvis.ui.theme.DionJarvisTheme
 import com.diony.jarvis.ui.theme.JarvisColors
 import com.diony.jarvis.wakeword.JarvisHudBus
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
                 val settings by settingsStore.settings.collectAsState()
                 var activeTab by remember { mutableIntStateOf(0) }
                 var importStatus by remember { mutableStateOf<String?>(null) }
+                var wizardDismissed by remember { mutableStateOf(false) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
@@ -101,18 +103,22 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val requestPermissionsAction = {
-                    val perms = mutableListOf(
-                        Manifest.permission.RECORD_AUDIO,
-                        Manifest.permission.CALL_PHONE,
-                        Manifest.permission.ANSWER_PHONE_CALLS,
-                        Manifest.permission.READ_PHONE_STATE,
-                        Manifest.permission.READ_CALL_LOG,
-                        Manifest.permission.READ_CONTACTS
-                    )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                    permissionLauncher.launch(PermissionStatus.runtimePermissions())
+                }
+
+                LaunchedEffect(Unit) {
+                    if (!PermissionStatus.runtimeGranted(this@MainActivity)) {
+                        requestPermissionsAction()
                     }
-                    permissionLauncher.launch(perms.toTypedArray())
+                }
+
+                val tick = resumeTick
+                if (!wizardDismissed && tick >= 0 && !PermissionStatus.allGranted(this@MainActivity)) {
+                    PermissionWizardDialog(
+                        refreshTick = tick,
+                        onRequestRuntime = requestPermissionsAction,
+                        onDismiss = { wizardDismissed = true }
+                    )
                 }
 
                 Scaffold(

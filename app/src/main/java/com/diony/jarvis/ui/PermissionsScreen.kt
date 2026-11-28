@@ -1,9 +1,5 @@
 package com.diony.jarvis.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,11 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
+import com.diony.jarvis.system.PermissionStatus
 import com.diony.jarvis.system.XiaomiPermissionHelper
-import com.diony.jarvis.telephony.JarvisAccessibilityService
 import com.diony.jarvis.ui.theme.JarvisColors
-import com.diony.jarvis.whatsapp.WhatsappNotificationService
 
 @Composable
 fun PermissionsScreen(
@@ -41,19 +35,11 @@ fun PermissionsScreen(
     @Suppress("UNUSED_VARIABLE")
     val tick = refreshTick
 
-    val runtimeGranted = listOfNotNull(
-        Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.CALL_PHONE,
-        Manifest.permission.ANSWER_PHONE_CALLS,
-        Manifest.permission.READ_PHONE_STATE,
-        Manifest.permission.READ_CONTACTS,
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null
-    ).all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-
-    val waEnabled = WhatsappNotificationService.isEnabled(context)
-    val overlayEnabled = Settings.canDrawOverlays(context)
-    val a11yEnabled = JarvisAccessibilityService.isEnabled(context)
-    val batteryOk = XiaomiPermissionHelper.isBatteryOptimizationIgnored(context)
+    val runtimeGranted = PermissionStatus.runtimeGranted(context)
+    val waEnabled = PermissionStatus.notificationAccess(context)
+    val overlayEnabled = PermissionStatus.overlay(context)
+    val a11yEnabled = PermissionStatus.accessibility(context)
+    val batteryOk = PermissionStatus.battery(context)
 
     Column(
         modifier = Modifier
@@ -82,7 +68,8 @@ fun PermissionsScreen(
             subtitle = "Ban riski olmadan mesajları sesli okumak ve onaylı yanıt atmak için.",
             granted = waEnabled,
             actionLabel = "Bildirim Erişimini Aç",
-            onAction = { XiaomiPermissionHelper.openNotificationListenerSettings(context) }
+            onAction = { XiaomiPermissionHelper.openNotificationListenerSettings(context) },
+            onRestrictedHelp = if (!waEnabled) { { XiaomiPermissionHelper.openAppDetails(context) } } else null
         )
 
         PermissionCard(
@@ -106,8 +93,26 @@ fun PermissionsScreen(
             subtitle = "Redmi telefonlarda arama sırasında tek komutla hoparlör düğmesine basar.",
             granted = a11yEnabled,
             actionLabel = "Erişilebilirliği Aç",
-            onAction = { XiaomiPermissionHelper.openAccessibilitySettings(context) }
+            onAction = { XiaomiPermissionHelper.openAccessibilitySettings(context) },
+            onRestrictedHelp = if (!a11yEnabled) { { XiaomiPermissionHelper.openAppDetails(context) } } else null
         )
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = JarvisColors.CardSurface,
+            border = BorderStroke(1.dp, JarvisColors.AmberWarn.copy(alpha = 0.5f))
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("'Kısıtlanmış Ayar' Çözümü (Android 13/15)", color = JarvisColors.AmberWarn, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "1) Yukarıda Bildirim/Erişilebilirlik düğmesini bir kez açmayı dene.\n" +
+                        "2) 'Uygulama Bilgisi'ne bas → sağ üst ⋮ (üç nokta) → 'Kısıtlanmış ayarlara izin ver'.\n" +
+                        "3) Geri dönüp düğmeyi aç (veya PC'den TELEFON_USB_KURULUM.bat çalıştır).",
+                    color = JarvisColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -155,32 +160,38 @@ private fun PermissionCard(
     subtitle: String,
     granted: Boolean,
     actionLabel: String,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    onRestrictedHelp: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = JarvisColors.CardSurface,
         border = BorderStroke(1.dp, if (granted) JarvisColors.EmeraldOk.copy(alpha = 0.5f) else JarvisColors.BorderSubtle)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = JarvisColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = JarvisColors.TextMuted, fontSize = 12.sp)
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, color = JarvisColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(subtitle, color = JarvisColors.TextMuted, fontSize = 12.sp)
+                }
+                if (granted) {
+                    Text("AÇIK", color = JarvisColors.EmeraldOk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                } else {
+                    Button(
+                        onClick = onAction,
+                        colors = ButtonDefaults.buttonColors(containerColor = JarvisColors.CyanAccent)
+                    ) {
+                        Text(actionLabel, color = JarvisColors.ObsidianBg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
-            if (granted) {
-                Text("AÇIK", color = JarvisColors.EmeraldOk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            } else {
-                Button(
-                    onClick = onAction,
-                    colors = ButtonDefaults.buttonColors(containerColor = JarvisColors.CyanAccent)
-                ) {
-                    Text(actionLabel, color = JarvisColors.ObsidianBg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (onRestrictedHelp != null) {
+                OutlinedButton(onClick = onRestrictedHelp, modifier = Modifier.fillMaxWidth()) {
+                    Text("Kısıtlanmış ayar mı diyor? → Uygulama Bilgisi", color = JarvisColors.AmberWarn, fontSize = 11.sp)
                 }
             }
         }
