@@ -66,6 +66,10 @@ class TurkishRouter:
             notes = self.memory_db.list_notes(limit=5)
             return self._finish(source, text, "Kayıtlı not bulunmuyor." if not notes else "Son notların: " + " | ".join(n["content"] for n in notes))
 
+        if any(k in folded for k in ("notlarimi temizle", "notlari temizle", "notlari sil")):
+            cnt = self.memory_db.clear_notes()
+            return self._finish(source, text, f"Kayıtlı {cnt} not temizlendi." if cnt else "Temizlenecek not bulunmuyor.")
+
         if "gorevlerimi oku" in folded or "yapilacaklar" in folded:
             tasks = self.memory_db.list_tasks(include_done=False, limit=6)
             return self._finish(source, text, "Açık görevin görünmüyor." if not tasks else "Açık görevlerin: " + " | ".join(t["title"] for t in tasks))

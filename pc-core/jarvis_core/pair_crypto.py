@@ -114,7 +114,7 @@ def decrypt_packet(
     token_str: str,
     secret: str,
     salt_label: str = "relay",
-    max_skew_sec: int = 120,
+    max_skew_sec: int = 86400,
     check_replay: bool = True,
 ) -> dict[str, Any] | None:
     try:

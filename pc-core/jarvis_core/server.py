@@ -17,6 +17,7 @@ from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.desktop_agent import run_agent_turn
 from jarvis_core.gemini_service import GeminiService
+from jarvis_core.live_tracker import live_tracker
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.ota_routes import create_ota_router
 from jarvis_core.pair_relay import PairRelayService
@@ -73,14 +74,16 @@ async def lifespan(_: FastAPI):
     voice_engine.bind_loop(loop)
     if config_store.config.pc_voice_enabled:
         voice_engine.start(loop)
+    live_tracker.start()
     pair_relay.start(loop)
     yield
     pair_relay.stop()
+    live_tracker.stop()
     voice_engine.stop()
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.16.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.17.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
 app.include_router(create_ota_router(PC_CORE_ROOT.parent))

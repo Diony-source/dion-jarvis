@@ -1,11 +1,13 @@
 package com.diony.jarvis.bridge
 
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,7 +26,8 @@ import java.util.concurrent.TimeUnit
 class CloudRelayLink(
     private val queue: OfflineMemoryQueue,
     private val scope: CoroutineScope,
-    private val onStateChanged: (Boolean) -> Unit
+    private val onStateChanged: (Boolean) -> Unit,
+    private val onRemotePhoneUtterance: suspend (String) -> String = { "Komut işlendi." }
 ) {
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
@@ -41,6 +44,7 @@ class CloudRelayLink(
     var isConnected: Boolean = false
         private set
     private var reconnectJob: Job? = null
+    private var heartbeatJob: Job? = null
 
     fun connect(pairToken: String) {
         if (pairToken.isBlank()) {
@@ -54,6 +58,7 @@ class CloudRelayLink(
 
     fun disconnect() {
         reconnectJob?.cancel()
+        heartbeatJob?.cancel()
         activeToken = ""
         isConnected = false
         socket?.close(1000, "Relay stopped")
@@ -92,6 +97,7 @@ class CloudRelayLink(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 isConnected = true
                 onStateChanged(true)
+                startHeartbeat(token)
                 flushQueue(token)
             }
 
@@ -100,9 +106,19 @@ class CloudRelayLink(
                 if (evt.optString("event") != "message") return
                 val raw = evt.optString("message").trim()
                 val dec = PairCrypto.decryptPacket(raw, token, "relay") ?: return
-                if (dec.optString("type") == "pc_command_result") {
-                    val rid = dec.optString("request_id")
-                    pending[rid]?.complete(dec.optString("reply", "Tamamlandı."))
+                when (dec.optString("type")) {
+                    "pc_command_result" -> pending[dec.optString("request_id")]?.complete(dec.optString("reply", "Tamamlandı."))
+                    "phone_action" -> {
+                        val rid = dec.optString("request_id")
+                        val utterance = dec.optJSONObject("payload")?.optString("text").orEmpty()
+                        if (utterance.isBlank()) return
+                        scope.launch(Dispatchers.Main) {
+                            val reply = onRemotePhoneUtterance(utterance)
+                            scope.launch(Dispatchers.IO) {
+                                postEncrypted(token, JSONObject().put("type", "phone_action_result").put("request_id", rid).put("reply", reply))
+                            }
+                        }
+                    }
                 }
             }
 
@@ -117,9 +133,21 @@ class CloudRelayLink(
         })
     }
 
+    private fun startHeartbeat(token: String) {
+        heartbeatJob?.cancel()
+        val devName = Build.MODEL.replace(" ", "-")
+        heartbeatJob = scope.launch(Dispatchers.IO) {
+            while (isActive && activeToken == token && isConnected) {
+                postEncrypted(token, JSONObject().put("type", "phone_heartbeat").put("device_id", devName))
+                delay(45_000L)
+            }
+        }
+    }
+
     private fun handleClose(ws: WebSocket, token: String) {
         if (socket === ws) socket = null
         isConnected = false
+        heartbeatJob?.cancel()
         onStateChanged(false)
         if (activeToken == token && token.isNotBlank()) {
             reconnectJob?.cancel()

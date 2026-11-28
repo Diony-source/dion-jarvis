@@ -135,6 +135,6 @@ def test_pair_crypto_e2ee_and_tamper_protection() -> None:
     assert dec == {"kind": "pair_hello", "gemini_api_key": "test-key"}
     assert decrypt_packet(env, secret, salt_label="pair", check_replay=True) is None
 
-    # Expired packet rejected
-    old_env = encrypt_packet({"a": 1}, secret, salt_label="relay", ts_override=int(time.time()) - 500)
+    # Expired packet rejected (> 24h default tolerance)
+    old_env = encrypt_packet({"a": 1}, secret, salt_label="relay", ts_override=int(time.time()) - 90000)
     assert decrypt_packet(old_env, secret, salt_label="relay", check_replay=False) is None

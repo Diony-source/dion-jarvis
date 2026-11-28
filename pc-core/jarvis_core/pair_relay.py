@@ -1,4 +1,4 @@
-"""Zero-install LAN UDP discovery + E2EE Cloud Relay (TeamViewer/AnyDesk style phone <-> PC link)."""
+"""Zero-install LAN UDP discovery + bidirectional E2EE Cloud Relay (phone <-> PC link)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ UDP_DISCOVERY_PORT = 8766
 
 
 class PairRelayService:
-    """Runs LAN UDP discovery, E2EE pairing rendezvous, and E2EE cloud relay bridge."""
+    """Runs LAN UDP discovery, E2EE pairing rendezvous, and bidirectional E2EE cloud relay bridge."""
 
     def __init__(
         self,
@@ -40,9 +40,14 @@ class PairRelayService:
         self._fail_timestamps: list[float] = []
         self._tasks: list[asyncio.Task[Any]] = []
         self._last_relay_seen: float = 0.0
+        self._relay_device: str = ""
+        self.bridge.attach_relay(self.send_to_phone_via_relay, self.relay_status)
 
     def is_relay_active(self) -> bool:
-        return (time.monotonic() - self._last_relay_seen) < 120.0
+        return (time.monotonic() - self._last_relay_seen) < 180.0
+
+    def relay_status(self) -> tuple[bool, str]:
+        return self.is_relay_active(), self._relay_device
 
     def notify_pin_rotated(self) -> None:
         self._pair_restart = True
@@ -92,8 +97,23 @@ class PairRelayService:
         if not obj or obj.get("kind") != "pair_hello":
             self._fail_timestamps.append(now)
             return None
+        self._last_relay_seen = time.monotonic()
+        self._relay_device = str(obj.get("device_id", "android"))
         bundle = self.build_welcome_bundle(str(obj.get("gemini_api_key", "")))
         return encrypt_packet(bundle, secret, salt_label="pair")
+
+    async def send_to_phone_via_relay(self, frame: dict[str, Any]) -> bool:
+        cfg = self.config_store.config
+        if not cfg.pair_token:
+            return False
+        _, dn_topic = derive_relay_topics(cfg.pair_token)
+        env = encrypt_packet(frame, cfg.pair_token, "relay")
+        try:
+            await self._post_ntfy(dn_topic, env, as_blob=len(env) > 3500)
+            return True
+        except Exception as exc:
+            logger.debug("Cloud phone send skipped: %s", exc)
+            return False
 
     def _run_udp_discovery(self) -> None:
         try:
@@ -183,7 +203,12 @@ class PairRelayService:
     async def _handle_relay_payload(self, obj: dict[str, Any], token: str, dn_topic: str) -> None:
         mtype = obj.get("type")
         req_id = str(obj.get("request_id", ""))
-        if mtype == "sync_memory":
+        if mtype == "phone_heartbeat":
+            self._relay_device = str(obj.get("device_id", self._relay_device or "android"))
+            await self.bridge.broadcast_hud({"type": "status_changed", "phone_connected": True})
+        elif mtype == "phone_action_result":
+            self.bridge.resolve_phone_rpc(obj)
+        elif mtype == "sync_memory":
             cnt = self.bridge._ingest_sync_items(obj.get("items", []), source="phone:relay")
             env = encrypt_packet({"type": "sync_ack", "request_id": req_id, "count": cnt}, token, "relay")
             await self._post_ntfy(dn_topic, env)

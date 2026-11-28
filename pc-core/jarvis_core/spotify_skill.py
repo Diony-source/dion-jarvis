@@ -94,7 +94,11 @@ def resolve_canonical_song_safe(query: str) -> str:
 
 
 def _clean_song_fragment(raw: str) -> str:
-    txt = re.sub(r"(?i)\b(hey\s+jarvis|jarvis|spotify'?da|spotifi'?de|spotide|spotify|spotifi|adinda|isminde|icerisinde|icinde|diyerekten|diye\s+bir|bir|sarki|sarkiyi|sarkisini|parca|parcayi|parcasini|muzik|muzigini|var|olan|ac|acar\s+misin|cal|calar\s+misin|oynat|arat|aratir\s+misin|ara|lütfen|lutfen|bana|hemen|onu|su)\b", " ", raw)
+    txt = re.sub(
+        r"(?i)\b(hey\s+jarvis|jarvis|spotify'?da|spotifi'?de|spotide|spotify|spotifi|solda|sol\s+tarafta|kitapligimda|kitapligim|kitapliktan|kitapligin|calma|adinda|isminde|icerisinde|icinde|icinden|diyerekten|diye\s+bir|bir|sarki|sarkiyi|sarkisini|parca|parcayi|parcasini|muzik|muzigini|var|olan|ac|acar\s+misin|cal|calar\s+misin|oynat|arat|aratir\s+misin|ara|lütfen|lutfen|bana|hemen|onu|su|dogrudan)\b",
+        " ",
+        raw,
+    )
     return re.sub(r"\s+", " ", txt).strip(" ,.:;\"'-?")
 
 
@@ -102,8 +106,8 @@ def parse_spotify_request(text: str) -> SpotifyIntent:
     raw = text.strip()
     folded = _fold_tr(raw)
     pl_patterns = (
-        r"(?:spotify'?da|spotifi'?de|spotide|spotify|spotifi)\s+(.{2,35}?)\s+(?:adinda\s+bir\s+|isminde\s+bir\s+|adindaki\s+|isimli\s+)?(?:klasor(?:um|umde|unden|de)?|liste(?:m|mden|lerimden|sinden|de)?|calma\s+listesi(?:nden|mde)?)\b.*?\b(?:icinde|icerisinde|icinden)\s+(.+)$",
-        r"(.{2,35}?)\s+(?:klasor(?:um|unden)|liste(?:m|mden|sinden)|calma\s+listemden)\s+(.+)$",
+        r"(?:spotify'?da|spotifi'?de|spotide|spotify|spotifi|kitapligimda|kitapliktan)\s+(?:solda\s+)?(?:benim\s+)?(.{2,35}?)\s+(?:adinda\s+bir\s+|isminde\s+bir\s+|adindaki\s+|isimli\s+)?(?:klasor(?:um|umde|unden|de)?|liste(?:m|mden|lerimden|sinden|de)?|calma\s+listesi(?:nden|mde)?)\b.*?\b(?:icinde|icerisinde|icinden)\s+(.+)$",
+        r"(.{2,35}?)\s+(?:klasor(?:um|unden)|liste(?:m|mden|lerimden|sinden)|calma\s+listemden|calma\s+listesindeki)\s+(.+)$",
     )
     for pat in pl_patterns:
         m = re.search(pat, folded)
@@ -191,8 +195,20 @@ def _title_changed(before_title: str, expected_terms: list[str]) -> tuple[bool, 
     return False, (get_spotify_window() or {}).get("title", before_title)
 
 
-def execute_spotify_command(text: str, memory_db: "MemoryDb | None" = None) -> tuple[bool, str]:
-    intent = parse_spotify_request(text)
+def execute_spotify_command(
+    text: str,
+    memory_db: "MemoryDb | None" = None,
+    explicit_playlist: str = "",
+    full_transcript: str = "",
+) -> tuple[bool, str]:
+    intent = parse_spotify_request(full_transcript or text)
+    if intent.mode != "playlist_track" and text and text != full_transcript:
+        alt = parse_spotify_request(text)
+        if alt.mode == "playlist_track":
+            intent = alt
+    if explicit_playlist.strip() and intent.mode != "playlist_track":
+        intent = SpotifyIntent("playlist_track", song=intent.song or _clean_song_fragment(text), playlist=_clean_song_fragment(explicit_playlist))
+
     if intent.mode == "open_only":
         _ensure_spotify_front()
         return True, "Spotify açıldı."
@@ -203,6 +219,7 @@ def execute_spotify_command(text: str, memory_db: "MemoryDb | None" = None) -> t
         memory_db.set_fact("son_acilan_muzik", primary)
 
     win = _ensure_spotify_front()
+    mon_num = (win or {}).get("monitor", 1)
     before_title = (win or {}).get("title", "")
     if intent.mode == "search_only":
         os.startfile(f"spotify:search:{urllib.parse.quote(primary)}")
@@ -216,6 +233,7 @@ def execute_spotify_command(text: str, memory_db: "MemoryDb | None" = None) -> t
             os.startfile(f"spotify:search:{urllib.parse.quote(intent.playlist)}")
             time.sleep(1.5)
             win = _ensure_spotify_front() or win
+            mon_num = (win or {}).get("monitor", 1)
             card_pt = _uia_find_point(win["pid"], win["rect"], [intent.playlist], zone="results")
             if card_pt:
                 perform_screen_action("click", card_pt[0], card_pt[1], context_text="Spotify")
@@ -231,11 +249,15 @@ def execute_spotify_command(text: str, memory_db: "MemoryDb | None" = None) -> t
             ok, new_title = _title_changed(before_title, queries)
             if ok:
                 return True, f"{intent.playlist} listenden '{new_title}' çalınıyor."
-        return False, f"'{intent.playlist}' listesinde '{primary}' açılmaya çalışıldı, görsel tıkla."
+        return (
+            False,
+            f"Spotify Ekran {mon_num} önde. Görsel adım gerekiyor: Ekran {mon_num} sol 'Kitaplığın' kenar çubuğunda '{intent.playlist}' listesini gördüğün satıra `click_screen` yap, ardından `press_hotkey` ['ctrl','f'] ve `type_text` '{filter_kw}' ile listede filtrele, sonra çıkan şarkı satırına double click yap.",
+        )
 
     os.startfile(f"spotify:search:{urllib.parse.quote(primary)}")
     time.sleep(1.6)
     win = _ensure_spotify_front()
+    mon_num = (win or {}).get("monitor", 1)
     if win:
         pt = _uia_find_point(win["pid"], win["rect"], queries + [f"Play {primary}", "Oynat", "Çal"], zone="results")
         if pt:
@@ -243,4 +265,7 @@ def execute_spotify_command(text: str, memory_db: "MemoryDb | None" = None) -> t
             ok, new_title = _title_changed(before_title, queries)
             if ok:
                 return True, f"Spotify'da '{new_title}' çalınıyor."
-    return False, f"Spotify araması '{primary}' açıldı; oynat butonuna görsel tık gerekiyor."
+    return (
+        False,
+        f"Spotify Ekran {mon_num} üzerinde '{primary}' araması açık. Ekran {mon_num} üst cetvelini kullanarak 'Şarkılar' veya 'En iyi sonuç' içindeki '{primary}' satırına `click_screen` (double:true) yap.",
+    )

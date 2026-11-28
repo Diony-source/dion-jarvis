@@ -75,6 +75,13 @@ class MemoryDb:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def clear_notes(self) -> int:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM notes")
+            removed = int(cur.rowcount or 0)
+        self._export_second_brain_md()
+        return removed
+
     def add_task(self, title: str, source: str = "pc", created_at: int | None = None) -> int:
         ts = created_at or int(time.time())
         with self._lock, self._conn:

@@ -44,19 +44,37 @@ def find_monitor_for_point(monitors: list[dict], x: int, y: int) -> dict:
     return monitors[1] if len(monitors) > 1 else monitors[0]
 
 
+def _draw_ruler_and_cursor(img: Image.Image, rect: MonitorRect, cx: int, cy: int) -> None:
+    draw = ImageDraw.Draw(img)
+    w, h = img.size
+    draw.rectangle((0, 0, w, 16), fill=(10, 14, 22))
+    draw.rectangle((0, 0, 26, h), fill=(10, 14, 22))
+    for step in range(100, 1000, 100):
+        px = int(step * w / 1000)
+        py = int(step * h / 1000)
+        draw.line((px, 0, px, 16), fill=(56, 189, 248), width=1)
+        draw.text((min(w - 24, px + 2), 2), str(step), fill=(226, 232, 240))
+        draw.line((0, py, 26, py), fill=(56, 189, 248), width=1)
+        draw.text((2, min(h - 12, py + 1)), str(step), fill=(226, 232, 240))
+    if rect.left <= cx < rect.left + rect.width and rect.top <= cy < rect.top + rect.height:
+        nx = int(round((cx - rect.left) * 1000.0 / max(1, rect.width)))
+        ny = int(round((cy - rect.top) * 1000.0 / max(1, rect.height)))
+        rx = max(0, min(w - 1, int(nx * w / 1000)))
+        ry = max(0, min(h - 1, int(ny * h / 1000)))
+        draw.ellipse((rx - 14, ry - 14, rx + 14, ry + 14), outline=(56, 189, 248), width=3)
+        draw.ellipse((rx - 4, ry - 4, rx + 4, ry + 4), fill=(34, 211, 238))
+        draw.rectangle((min(w - 92, rx + 12), max(18, ry - 12), min(w - 2, rx + 90), max(32, ry + 4)), fill=(10, 14, 22))
+        draw.text((min(w - 89, rx + 15), max(19, ry - 10)), f"M[{nx},{ny}]", fill=(56, 189, 248))
+
+
 def _encode_monitor_img(sct: mss.MSS, mon: dict, cx: int, cy: int, max_width: int) -> tuple[bytes, MonitorRect]:
     shot = sct.grab(mon)
     img = Image.frombytes("RGB", shot.size, shot.rgb)
     rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
-    if rect.left <= cx < rect.left + rect.width and rect.top <= cy < rect.top + rect.height:
-        rel_x = max(0, min(img.width - 1, cx - rect.left))
-        rel_y = max(0, min(img.height - 1, cy - rect.top))
-        draw = ImageDraw.Draw(img)
-        draw.ellipse((rel_x - 16, rel_y - 16, rel_x + 16, rel_y + 16), outline=(56, 189, 248), width=3)
-        draw.ellipse((rel_x - 4, rel_y - 4, rel_x + 4, rel_y + 4), fill=(34, 211, 238))
     if img.width > max_width:
         ratio = max_width / float(img.width)
         img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+    _draw_ruler_and_cursor(img, rect, cx, cy)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=78, optimize=True)
     return buf.getvalue(), rect
@@ -89,7 +107,7 @@ def capture_all_monitors(max_width: int = 1366) -> list[tuple[int, bytes, Monito
         return []
 
 
-def capture_monitor_by_index(monitor_idx: int = 1, max_width: int = 1152, quality: int = 72) -> tuple[bytes | None, MonitorRect | None]:
+def capture_monitor_by_index(monitor_idx: int = 1, max_width: int = 1152, quality: int = 72, annotate: bool = True) -> tuple[bytes | None, MonitorRect | None]:
     """Captures a single specific monitor (1-based index) to minimize vision token usage or for screen peek."""
     try:
         cx, cy = get_cursor_position()
@@ -100,13 +118,11 @@ def capture_monitor_by_index(monitor_idx: int = 1, max_width: int = 1152, qualit
             img = Image.frombytes("RGB", shot.size, shot.rgb)
             mon = monitors[idx]
             rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
-            if rect.left <= cx < rect.left + rect.width and rect.top <= cy < rect.top + rect.height:
-                rel_x = max(0, min(img.width - 1, cx - rect.left))
-                rel_y = max(0, min(img.height - 1, cy - rect.top))
-                ImageDraw.Draw(img).ellipse((rel_x - 10, rel_y - 10, rel_x + 10, rel_y + 10), outline=(56, 189, 248), width=2)
             if img.width > max_width:
                 ratio = max_width / float(img.width)
                 img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+            if annotate:
+                _draw_ruler_and_cursor(img, rect, cx, cy)
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=quality, optimize=True)
             return buf.getvalue(), rect

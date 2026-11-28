@@ -30,6 +30,16 @@ def get_active_window_title() -> str:
         hwnd = _USER32.GetForegroundWindow()
         if not hwnd:
             return ""
+        pid = ctypes.c_ulong()
+        _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        try:
+            import psutil
+            pname = psutil.Process(pid.value).name().lower() if pid.value else ""
+            if pname in ("pythonw.exe", "python.exe"):
+                from jarvis_core.live_tracker import live_tracker
+                return live_tracker.last_user_window_title()
+        except Exception:
+            pname = ""
         length = int(_USER32.GetWindowTextLengthW(hwnd))
         if length <= 0:
             return ""

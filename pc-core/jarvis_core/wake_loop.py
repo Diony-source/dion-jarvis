@@ -15,6 +15,7 @@ import sounddevice as sd
 
 from jarvis_core.audio_io import adaptive_threshold, auto_pick_live_mic, resample_mono_int16
 from jarvis_core.barge_in import extract_wake_command, recognize_tr_utterance
+from jarvis_core.live_tracker import live_tracker
 from jarvis_core.mic_stream import MicStream
 from jarvis_core.offline_spotter import OfflineSpotter
 
@@ -68,6 +69,7 @@ def run_onnx_wake_loop(
             burst_chunks: list[np.ndarray] = []
             noise_samples: list[float] = []
             in_burst, sil_frames, frame_tick, early_checked = False, 0, 0, False
+            echo_mute_until = 0.0
 
             with MicStream(device=mic_idx, samplerate=sr, blocksize=block) as stream:
                 while not stop_event.is_set() and not is_paused() and not wake_hit.is_set():
@@ -78,6 +80,8 @@ def run_onnx_wake_loop(
                     pcm_16k = resample_mono_int16(mono, sr, 16000)
 
                     speaking_now = is_tts_speaking()
+                    if speaking_now:
+                        echo_mute_until = time.monotonic() + 0.65
                     mode_now = get_wake_mode()
                     mel = mel_s.run(None, {mel_s.get_inputs()[0].name: pcm_16k.astype(np.float32)[None, :]})[0]
                     mel_buf = np.vstack([mel_buf, (mel / 10.0 + 2.0).reshape(-1, 32)])[-150:]
@@ -94,15 +98,19 @@ def run_onnx_wake_loop(
                             break
 
                     rms = float(np.sqrt(np.mean(mono.astype(np.float32) ** 2)))
-                    if speaking_now:
-                        tts_ring.append(pcm_16k)
-                        if frame_tick % 4 == 0 and len(tts_ring) >= 6 and rms >= 100.0:
-                            ok, sp_txt, conf = spotter.spot_wav(np.concatenate(list(tts_ring)))
-                            if ok and conf >= 0.48:
-                                action_kind = "barge"
-                                action_text = "dur" if sp_txt == "stop" else ""
-                                wake_hit.set()
-                                break
+                    if speaking_now or time.monotonic() < echo_mute_until:
+                        pre_roll.clear()
+                        burst_chunks.clear()
+                        in_burst, sil_frames = False, 0
+                        if speaking_now:
+                            tts_ring.append(pcm_16k)
+                            if frame_tick % 4 == 0 and len(tts_ring) >= 6 and rms >= 100.0:
+                                ok, sp_txt, conf = spotter.spot_wav(np.concatenate(list(tts_ring)))
+                                if ok and conf >= 0.48:
+                                    action_kind = "barge"
+                                    action_text = "dur" if sp_txt == "stop" else ""
+                                    wake_hit.set()
+                                    break
                         continue
 
                     if not in_burst:
@@ -155,6 +163,7 @@ def run_onnx_wake_loop(
                         break
 
             if wake_hit.is_set():
+                live_tracker.mark_speech_start()
                 mel_buf, emb_buf = np.zeros((0, 32), dtype=np.float32), np.zeros((16, 96), dtype=np.float32)
                 if action_kind == "barge" and on_barge_in is not None:
                     on_barge_in(action_text)

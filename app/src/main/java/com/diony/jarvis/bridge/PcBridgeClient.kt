@@ -52,17 +52,29 @@ class PcBridgeClient(
     private var reconnectJob: Job? = null
     private var hostToggle = 0
 
-    private val cloudRelay = CloudRelayLink(queue, scope) { relayUp ->
-        if (activeSocket == null) {
-            _linkState.value = if (relayUp) PcLinkState.Connected("Şifreli Bulut Köprüsü") else PcLinkState.Disconnected
-        }
-    }
+    private val cloudRelay = CloudRelayLink(
+        queue = queue,
+        scope = scope,
+        onStateChanged = { relayUp ->
+            if (activeSocket == null) {
+                _linkState.value = if (relayUp) PcLinkState.Connected("Şifreli Bulut Köprüsü") else PcLinkState.Disconnected
+            }
+        },
+        onRemotePhoneUtterance = onRemotePhoneUtterance
+    )
 
     fun configureAndConnect(settings: JarvisSettings) {
+        val changed = settings.pcPairToken != currentSettings.pcPairToken ||
+            settings.pcLanHost != currentSettings.pcLanHost ||
+            settings.pcTailscaleHost != currentSettings.pcTailscaleHost
         currentSettings = settings
         if (!settings.hasPcConfig()) {
             disconnect()
             return
+        }
+        if (changed && activeSocket != null) {
+            activeSocket?.close(1000, "Reconfigured")
+            activeSocket = null
         }
         if (activeSocket == null) {
             val hosts = listOf(settings.pcTailscaleHost, settings.pcLanHost).filter { it.isNotBlank() }

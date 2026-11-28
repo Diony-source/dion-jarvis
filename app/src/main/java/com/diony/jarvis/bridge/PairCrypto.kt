@@ -72,7 +72,7 @@ object PairCrypto {
         tokenStr: String,
         secret: String,
         saltLabel: String = "relay",
-        maxSkewSec: Long = 120L,
+        maxSkewSec: Long = 86_400L,
         nowOverrideSec: Long? = null
     ): JSONObject? {
         return try {

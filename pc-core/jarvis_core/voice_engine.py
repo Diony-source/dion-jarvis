@@ -16,6 +16,7 @@ from jarvis_core.audio_io import TtsPlayer, auto_pick_live_mic, pcm16_to_wav_byt
 from jarvis_core.barge_in import has_stop_word
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
+from jarvis_core.live_tracker import live_tracker
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.mic_stream import MicStream
 from jarvis_core.voice_turn import capture_vad_speech, run_voice_turn
@@ -79,6 +80,7 @@ class PcVoiceEngine:
 
     def start_ptt(self) -> None:
         self.tts.stop_speaking()
+        live_tracker.mark_speech_start()
         if self._ptt_active.is_set():
             return
         self._ptt_chunks = []
@@ -140,6 +142,7 @@ class PcVoiceEngine:
     def _vad_capture_and_process(self) -> None:
         if not self._busy_lock.acquire(blocking=False):
             return
+        live_tracker.mark_speech_start()
         self._capturing.set()
         out: dict[str, Any] | None = None
         try:
