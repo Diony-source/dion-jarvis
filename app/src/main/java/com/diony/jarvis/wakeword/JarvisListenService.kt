@@ -54,56 +54,52 @@ class JarvisListenService : LifecycleService() {
                 return START_NOT_STICKY
             }
             ACTION_LISTEN_NOW -> {
-                ensureForeground()
+                if (!ensureForeground()) return START_NOT_STICKY
                 launchLockedTurn { sessionRunner.runVoiceInteraction(openOverlay = true) }
                 return START_STICKY
             }
             ACTION_SIMULATE_TEXT -> {
                 val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
                 if (text.isNotBlank()) launchLockedTurn { sessionRunner.processTextCommand(text, speakAloud = true) }
-                return START_STICKY
+                return if (JarvisHudBus.state.value.serviceRunning) START_STICKY else START_NOT_STICKY
             }
             ACTION_CONFIRM_DRAFT -> {
                 launchLockedTurn { sessionRunner.resolveDraftAction(confirm = true) }
-                return START_STICKY
+                return if (JarvisHudBus.state.value.serviceRunning) START_STICKY else START_NOT_STICKY
             }
             ACTION_CANCEL_DRAFT -> {
                 launchLockedTurn { sessionRunner.resolveDraftAction(confirm = false) }
-                return START_STICKY
+                return if (JarvisHudBus.state.value.serviceRunning) START_STICKY else START_NOT_STICKY
             }
         }
 
-        ensureForeground()
+        if (!ensureForeground()) return START_NOT_STICKY
         (application as JarvisApp).settingsStore.setServiceEnabled(true)
         acquireWakeLock()
         startWakeWordLoop()
         return START_STICKY
     }
 
-    private fun ensureForeground() {
+    private fun ensureForeground(): Boolean {
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasMic) {
+            JarvisHudBus.update { it.copy(serviceRunning = false, voicePhase = JarvisVoicePhase.STOPPED, statusError = "Önce Mikrofon iznini onaylayın.") }
+            stopSelf()
+            return false
+        }
         val notif = JarvisNotifications.buildGuardNotification(this, "Hey Jarvis dinleniyor")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                JarvisNotifications.NOTIFICATION_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
+            startForeground(JarvisNotifications.NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(JarvisNotifications.NOTIFICATION_ID, notif)
         }
         JarvisHudBus.update { it.copy(serviceRunning = true, statusError = null) }
+        return true
     }
 
     private fun startWakeWordLoop() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            JarvisHudBus.update {
-                it.copy(
-                    voicePhase = JarvisVoicePhase.STOPPED,
-                    statusError = "Mikrofon izni verilmediği için 'Hey Jarvis' başlatılamadı."
-                )
-            }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            JarvisHudBus.update { it.copy(voicePhase = JarvisVoicePhase.STOPPED, statusError = "Mikrofon izni verilmediği için 'Hey Jarvis' başlatılamadı.") }
             return
         }
         if (currentCallState != TelephonyManager.CALL_STATE_IDLE) return
@@ -150,10 +146,12 @@ class JarvisListenService : LifecycleService() {
 
     private suspend fun resumeWakeIfIdle() {
         delay(250L)
-        if (JarvisHudBus.state.value.serviceRunning && currentCallState == TelephonyManager.CALL_STATE_IDLE) {
+        val running = JarvisHudBus.state.value.serviceRunning
+        if (running && currentCallState == TelephonyManager.CALL_STATE_IDLE) {
             restartWakeEngine((application as JarvisApp).settingsStore.current().wakeWordThreshold)
         } else {
             JarvisHudBus.update { it.copy(voicePhase = JarvisVoicePhase.STOPPED) }
+            if (!running) stopSelf()
         }
     }
 
@@ -225,23 +223,11 @@ class JarvisListenService : LifecycleService() {
         const val ACTION_CANCEL_DRAFT = "com.diony.jarvis.ACTION_CANCEL_DRAFT"
         const val EXTRA_TEXT = "extra_text"
 
-        fun startGuard(context: Context) = ContextCompat.startForegroundService(
-            context, Intent(context, JarvisListenService::class.java).setAction(ACTION_START)
-        )
-        fun stopGuard(context: Context) {
-            context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_STOP))
-        }
-        fun listenNow(context: Context) = ContextCompat.startForegroundService(
-            context, Intent(context, JarvisListenService::class.java).setAction(ACTION_LISTEN_NOW)
-        )
-        fun simulateCommand(context: Context, text: String) = ContextCompat.startForegroundService(
-            context, Intent(context, JarvisListenService::class.java).setAction(ACTION_SIMULATE_TEXT).putExtra(EXTRA_TEXT, text)
-        )
-        fun confirmDraft(context: Context) = ContextCompat.startForegroundService(
-            context, Intent(context, JarvisListenService::class.java).setAction(ACTION_CONFIRM_DRAFT)
-        )
-        fun cancelDraft(context: Context) = ContextCompat.startForegroundService(
-            context, Intent(context, JarvisListenService::class.java).setAction(ACTION_CANCEL_DRAFT)
-        )
+        fun startGuard(context: Context) = ContextCompat.startForegroundService(context, Intent(context, JarvisListenService::class.java).setAction(ACTION_START))
+        fun stopGuard(context: Context) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_STOP)) }
+        fun listenNow(context: Context) = ContextCompat.startForegroundService(context, Intent(context, JarvisListenService::class.java).setAction(ACTION_LISTEN_NOW))
+        fun simulateCommand(context: Context, text: String) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_SIMULATE_TEXT).putExtra(EXTRA_TEXT, text)) }
+        fun confirmDraft(context: Context) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_CONFIRM_DRAFT)) }
+        fun cancelDraft(context: Context) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_CANCEL_DRAFT)) }
     }
 }

@@ -1,8 +1,10 @@
 package com.diony.jarvis.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -40,6 +42,10 @@ import com.diony.jarvis.wakeword.JarvisListenService
 class MainActivity : ComponentActivity() {
 
     private var resumeTick by mutableIntStateOf(0)
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     override fun onResume() {
         super.onResume()
@@ -155,10 +161,14 @@ class MainActivity : ComponentActivity() {
                                 hud = hud,
                                 settings = settings,
                                 onToggleGuard = { enabled ->
-                                    if (enabled) JarvisListenService.startGuard(this@MainActivity)
+                                    if (enabled && !hasRecordAudioPermission()) requestPermissionsAction()
+                                    else if (enabled) JarvisListenService.startGuard(this@MainActivity)
                                     else JarvisListenService.stopGuard(this@MainActivity)
                                 },
-                                onListenNow = { JarvisListenService.listenNow(this@MainActivity) },
+                                onListenNow = {
+                                    if (!hasRecordAudioPermission()) requestPermissionsAction()
+                                    else JarvisListenService.listenNow(this@MainActivity)
+                                },
                                 onSimulateCommand = { cmd -> JarvisListenService.simulateCommand(this@MainActivity, cmd) },
                                 onThresholdChanged = { value -> settingsStore.update { it.copy(wakeWordThreshold = value) } },
                                 onConfirmDraft = { JarvisListenService.confirmDraft(this@MainActivity) },
