@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dion Jarvis</string>
+    <string name="whatsapp_listener_label">Dion Jarvis WhatsApp Okuyucu</string>
+    <string name="accessibility_label">Dion Jarvis Hoparlör Yardimcisi</string>
+    <string name="accessibility_description">Arama sirasinda komutunuzla hoparlörü acmak icin yalnizca Telefon/Arama ekraninda hoparlör dügmesine basar.</string>
+</resources>

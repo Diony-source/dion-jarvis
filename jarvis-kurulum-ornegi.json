@@ -1,0 +1,9 @@
+{
+  "user_name": "Arkadasim",
+  "gemini_api_key": "BURAYA_GEMINI_API_KEY_YAZIN",
+  "wake_word_threshold": 0.18,
+  "announce_incoming_calls": true,
+  "announce_whatsapp_sender": true,
+  "listen_on_lock_screen": true,
+  "aciklama": "aistudio.google.com adresinden ucretsiz Gemini API anahtari alip gemini_api_key alanina yapistirin, ardindan Jarvis uygulamasindan Dosyadan Ice Aktar deyin."
+}

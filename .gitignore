@@ -1,0 +1,23 @@
+# Local SDK & IDE
+local.properties
+.idea/
+.gradle/
+build/
+app/build/
+*.iml
+*.hprof
+.cxx/
+
+# Build outputs
+*.apk
+Jarvis-beta.apk
+
+# Signing & Secrets
+*.jks
+*.keystore
+jarvis-config.json
+*-secret.json
+
+# OS
+.DS_Store
+Thumbs.db
