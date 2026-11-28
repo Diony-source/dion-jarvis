@@ -37,7 +37,7 @@ class PcBridgeClient(
 ) {
     private val httpClient = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
-        .connectTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
@@ -52,64 +52,63 @@ class PcBridgeClient(
     private var reconnectJob: Job? = null
     private var hostToggle = 0
 
+    private val cloudRelay = CloudRelayLink(queue, scope) { relayUp ->
+        if (activeSocket == null) {
+            _linkState.value = if (relayUp) PcLinkState.Connected("Şifreli Bulut Köprüsü") else PcLinkState.Disconnected
+        }
+    }
+
     fun configureAndConnect(settings: JarvisSettings) {
         currentSettings = settings
         if (!settings.hasPcConfig()) {
             disconnect()
             return
         }
-        if (activeSocket == null) connectNextHost()
+        if (activeSocket == null) {
+            val hosts = listOf(settings.pcTailscaleHost, settings.pcLanHost).filter { it.isNotBlank() }
+            if (hosts.isNotEmpty()) connectNextHost()
+            cloudRelay.connect(settings.pcPairToken)
+        }
     }
 
     fun disconnect() {
         reconnectJob?.cancel()
         activeSocket?.close(1000, "Disconnected")
         activeSocket = null
+        cloudRelay.disconnect()
         _linkState.value = PcLinkState.Disconnected
     }
 
     fun syncOrQueueMemory(kind: String, text: String, reply: String = ""): Boolean {
         val ws = activeSocket
         if (ws != null && _linkState.value is PcLinkState.Connected) {
-            val payload = JSONObject().apply {
-                put("type", "sync_memory")
-                put(
-                    "items",
-                    JSONArray().put(
-                        JSONObject().apply {
-                            put("kind", kind)
-                            put("text", text)
-                            put("reply", reply)
-                            put("timestamp", System.currentTimeMillis() / 1000L)
-                        }
-                    )
-                )
-            }
+            val payload = JSONObject().put("type", "sync_memory").put(
+                "items",
+                JSONArray().put(JSONObject().put("kind", kind).put("text", text).put("reply", reply).put("timestamp", System.currentTimeMillis() / 1000L))
+            )
             if (ws.send(payload.toString())) return true
         }
+        if (cloudRelay.syncMemory(kind, text, reply)) return true
         queue.enqueue(kind, text, reply)
         return false
     }
 
     suspend fun sendPcCommand(text: String): String? {
-        val ws = activeSocket ?: return null
-        if (_linkState.value !is PcLinkState.Connected) return null
-        val reqId = UUID.randomUUID().toString().take(10)
-        val deferred = CompletableDeferred<String>()
-        pendingRpcs[reqId] = deferred
-
-        val frame = JSONObject().apply {
-            put("type", "pc_command")
-            put("request_id", reqId)
-            put("text", text)
+        val ws = activeSocket
+        if (ws != null && _linkState.value is PcLinkState.Connected) {
+            val reqId = UUID.randomUUID().toString().take(10)
+            val deferred = CompletableDeferred<String>()
+            pendingRpcs[reqId] = deferred
+            val frame = JSONObject().put("type", "pc_command").put("request_id", reqId).put("text", text)
+            if (ws.send(frame.toString())) {
+                val response = withTimeoutOrNull(10_000L) { deferred.await() }
+                pendingRpcs.remove(reqId)
+                if (response != null) return response
+            } else {
+                pendingRpcs.remove(reqId)
+            }
         }
-        if (!ws.send(frame.toString())) {
-            pendingRpcs.remove(reqId)
-            return null
-        }
-        val response = withTimeoutOrNull(12_000L) { deferred.await() }
-        pendingRpcs.remove(reqId)
-        return response
+        return cloudRelay.sendPcCommand(text)
     }
 
     private fun connectNextHost() {
@@ -120,11 +119,10 @@ class PcBridgeClient(
         val host = hosts[hostToggle % hosts.size]
         hostToggle++
 
-        _linkState.value = PcLinkState.Connecting
+        if (!cloudRelay.isConnected) _linkState.value = PcLinkState.Connecting
         val deviceId = Build.MODEL.replace(" ", "-").lowercase()
-        val url = "ws://$host:${settings.pcPort}/ws/device?device_id=$deviceId"
         val req = Request.Builder()
-            .url(url)
+            .url("ws://$host:${settings.pcPort}/ws/device?device_id=$deviceId")
             .addHeader("Authorization", "Bearer ${settings.pcPairToken}")
             .build()
 
@@ -134,24 +132,20 @@ class PcBridgeClient(
                 flushOfflineQueue(webSocket)
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                handleIncomingFrame(webSocket, text)
-            }
+            override fun onMessage(webSocket: WebSocket, text: String) = handleIncomingFrame(webSocket, text)
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "PC WS failed ($host): ${t.javaClass.simpleName}")
                 handleDisconnect(webSocket)
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                handleDisconnect(webSocket)
-            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = handleDisconnect(webSocket)
         })
     }
 
     private fun handleDisconnect(ws: WebSocket) {
         if (activeSocket === ws) activeSocket = null
-        _linkState.value = PcLinkState.Disconnected
+        _linkState.value = if (cloudRelay.isConnected) PcLinkState.Connected("Şifreli Bulut Köprüsü") else PcLinkState.Disconnected
         scheduleReconnect()
     }
 
@@ -169,43 +163,23 @@ class PcBridgeClient(
         if (items.isEmpty()) return
         val arr = JSONArray()
         for (item in items) {
-            arr.put(
-                JSONObject().apply {
-                    put("kind", item.kind)
-                    put("text", item.text)
-                    put("reply", item.reply)
-                    put("timestamp", item.timestamp)
-                }
-            )
+            arr.put(JSONObject().put("kind", item.kind).put("text", item.text).put("reply", item.reply).put("timestamp", item.timestamp))
         }
-        val frame = JSONObject().apply {
-            put("type", "sync_memory")
-            put("items", arr)
-        }
-        if (ws.send(frame.toString())) {
-            queue.removeFirst(items.size)
-        }
+        val frame = JSONObject().put("type", "sync_memory").put("items", arr)
+        if (ws.send(frame.toString())) queue.removeFirst(items.size)
     }
 
     private fun handleIncomingFrame(ws: WebSocket, raw: String) {
         val obj = try { JSONObject(raw) } catch (_: Exception) { return }
         when (obj.optString("type")) {
-            "pc_command_result" -> {
-                val reqId = obj.optString("request_id")
-                pendingRpcs[reqId]?.complete(obj.optString("reply", "Tamamlandı."))
-            }
+            "pc_command_result" -> pendingRpcs[obj.optString("request_id")]?.complete(obj.optString("reply", "Tamamlandı."))
             "phone_action" -> {
                 val reqId = obj.optString("request_id")
                 val utterance = obj.optJSONObject("payload")?.optString("text").orEmpty()
                 if (utterance.isBlank()) return
                 scope.launch(Dispatchers.Main) {
                     val reply = onRemotePhoneUtterance(utterance)
-                    val resp = JSONObject().apply {
-                        put("type", "phone_action_result")
-                        put("request_id", reqId)
-                        put("reply", reply)
-                    }
-                    ws.send(resp.toString())
+                    ws.send(JSONObject().put("type", "phone_action_result").put("request_id", reqId).put("reply", reply).toString())
                 }
             }
         }

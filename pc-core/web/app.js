@@ -21,7 +21,7 @@ async function refreshState() {
   if (qs('wakeModeSelect') && data.wake_mode) qs('wakeModeSelect').value = data.wake_mode;
   if (qs('pauseSecSelect') && data.speech_pause_seconds) qs('pauseSecSelect').value = String(Number(data.speech_pause_seconds).toFixed(1));
   qs('maskedKeyLabel').textContent = data.masked_api_key || '-';
-  qs('pairMeta').textContent = `Eşleştirme Kodu (Token): ${data.pair_token}`;
+  qs('pairMeta').textContent = `Jarvis ID: ${data.jarvis_id || '-'} • Şifre: ${data.pair_pin || '-'} (Telefona bu iki kodu girin, ek program gerekmez)`;
 
   renderPending(data.pending_action);
   renderHistory(data.history || []);
@@ -213,6 +213,14 @@ qs('listenNowBtn').addEventListener('click', async () => {
 qs('testAudioBtn')?.addEventListener('click', async () => {
   await fetch('/api/audio/test', { method: 'POST' });
   qs('settingsFeedback').textContent = 'Ses testi gönderildi.';
+});
+
+qs('rotatePinBtn')?.addEventListener('click', async () => {
+  const res = await fetch('/api/pair/rotate-pin', { method: 'POST' });
+  if (res.ok) {
+    qs('settingsFeedback').textContent = 'Yeni 6 haneli eşleştirme şifresi üretildi.';
+    await refreshState();
+  }
 });
 
 const saveAudioSelection = async () => {

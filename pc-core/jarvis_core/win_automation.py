@@ -19,7 +19,7 @@ logger = logging.getLogger("jarvis.winauto")
 
 _USER32 = getattr(ctypes, "windll", None) and ctypes.windll.user32
 _SW_RESTORE = 9
-_VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "k": 0x4B, "m": 0x4D, "t": 0x54, "v": 0x56, "w": 0x57, "a": 0x41}
+_VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "a": 0x41, "f": 0x46, "k": 0x4B, "l": 0x4C, "m": 0x4D, "t": 0x54, "v": 0x56, "w": 0x57}
 _APP_LAUNCH = {"discord": "Update.exe --processStart Discord.exe", "spotify": "spotify.exe", "chrome": "chrome.exe", "brave": "brave.exe", "msedge": "msedge.exe"}
 _IGNORED_PROCS = {"textinputhost.exe", "applicationframehost.exe", "discordsystemhelper.exe", "spotifylauncher.exe"}
 

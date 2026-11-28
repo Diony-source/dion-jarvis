@@ -208,5 +208,7 @@ fun HudScreen(
                 }
             }
         }
+
+        PcScreenPeekCard(settings = settings)
     }
 }

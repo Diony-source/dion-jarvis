@@ -19,6 +19,8 @@ from jarvis_core.desktop_agent import run_agent_turn
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.ota_routes import create_ota_router
+from jarvis_core.pair_relay import PairRelayService
+from jarvis_core.pair_routes import create_pair_router
 from jarvis_core.pc_executor import PcExecutor
 from jarvis_core.turkish_router import TurkishRouter
 from jarvis_core.voice_engine import PcVoiceEngine
@@ -33,6 +35,7 @@ executor = PcExecutor()
 gemini = GeminiService(memory_db)
 bridge = BridgeHub(memory_db)
 router = TurkishRouter(config_store, memory_db, executor, gemini, bridge)
+pair_relay = PairRelayService(config_store, bridge, lambda txt, src: router.handle(txt, source=src))
 
 ui_event_hook = None
 
@@ -66,18 +69,22 @@ voice_engine = PcVoiceEngine(
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    voice_engine.bind_loop(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    voice_engine.bind_loop(loop)
     if config_store.config.pc_voice_enabled:
-        voice_engine.start(asyncio.get_running_loop())
+        voice_engine.start(loop)
+    pair_relay.start(loop)
     yield
+    pair_relay.stop()
     voice_engine.stop()
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.13.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.16.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
 app.include_router(create_ota_router(PC_CORE_ROOT.parent))
+app.include_router(create_pair_router(config_store, bridge, pair_relay))
 
 
 class CommandBody(BaseModel):
@@ -114,7 +121,9 @@ async def get_state() -> dict[str, Any]:
         "lan_ip": config_store.detect_lan_ip(),
         "port": config_store.config.port,
         "pair_token": config_store.config.pair_token,
-        "phone_connected": bridge.is_phone_connected(),
+        "jarvis_id": config_store.formatted_jarvis_id(),
+        "pair_pin": config_store.config.pair_pin,
+        "phone_connected": bridge.is_phone_connected() or pair_relay.is_relay_active(),
         "connected_devices": bridge.connected_devices(),
         "voice_running": voice_engine.running,
         "voice_status": voice_engine.status,

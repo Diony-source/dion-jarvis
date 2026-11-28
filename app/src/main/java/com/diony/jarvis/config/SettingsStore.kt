@@ -30,7 +30,8 @@ class SettingsStore(context: Context) {
                 pcTailscaleHost = s.pcTailscaleHost.trim(),
                 pcLanHost = s.pcLanHost.trim(),
                 pcPort = s.pcPort.coerceIn(1024, 65535),
-                pcPairToken = s.pcPairToken.trim()
+                pcPairToken = s.pcPairToken.trim(),
+                pcJarvisId = s.pcJarvisId.trim()
             )
         }
         plainPrefs.edit()
@@ -42,6 +43,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_PC_TAILSCALE, updated.pcTailscaleHost)
             .putString(KEY_PC_LAN, updated.pcLanHost)
             .putInt(KEY_PC_PORT, updated.pcPort)
+            .putString(KEY_PC_JARVIS_ID, updated.pcJarvisId)
             .apply()
         secretPrefs.edit()
             .putString(KEY_GEMINI_API, updated.geminiApiKey)
@@ -67,7 +69,8 @@ class SettingsStore(context: Context) {
             pcTailscaleHost = plainPrefs.getString(KEY_PC_TAILSCALE, "") ?: "",
             pcLanHost = plainPrefs.getString(KEY_PC_LAN, "") ?: "",
             pcPort = plainPrefs.getInt(KEY_PC_PORT, 8765),
-            pcPairToken = secretPrefs.getString(KEY_PC_TOKEN, "") ?: ""
+            pcPairToken = secretPrefs.getString(KEY_PC_TOKEN, "") ?: "",
+            pcJarvisId = plainPrefs.getString(KEY_PC_JARVIS_ID, "") ?: ""
         )
     }
 
@@ -105,5 +108,6 @@ class SettingsStore(context: Context) {
         private const val KEY_PC_LAN = "pc_lan_host"
         private const val KEY_PC_PORT = "pc_port"
         private const val KEY_PC_TOKEN = "pc_pair_token"
+        private const val KEY_PC_JARVIS_ID = "pc_jarvis_id"
     }
 }

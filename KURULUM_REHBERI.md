@@ -1,6 +1,6 @@
-# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.15.0-beta`)
+# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.16.0-beta`)
 
-Hiç teknik bilgin olmasa bile bu sırayı takip ederek hem PC hem Android telefonunu 5 dakikada bağlayabilirsin.
+Hiç teknik bilgin olmasa bile bu sırayı takip ederek hem PC hem Android telefonunu **harici hiçbir ek program veya dosya transferi olmadan** 2 dakikada bağlayabilirsin.
 Açık kaynak GitHub deposu ve güncel sürümler: https://github.com/Diony-source/dion-jarvis/releases
 
 ---
@@ -8,8 +8,7 @@ Açık kaynak GitHub deposu ve güncel sürümler: https://github.com/Diony-sour
 ## 0. Neler Lazım?
 - **1 adet Windows PC** (bu klasör masaüstünde hazır).
 - **1 adet Android telefon** (Redmi Note 13 HyperOS / Redmi Note 11 Pro MIUI veya herhangi bir Android).
-- **1 adet USB kablo** (kolay tek tık kurulum için).
-- **1 adet Google hesabı** (ücretsiz Gemini anahtarı ve Tailscale için).
+- **1 adet Google hesabı** (yalnızca ücretsiz Gemini anahtarı için). Tailscale veya ek VPN gerekmez.
 
 ---
 
@@ -32,10 +31,11 @@ Açık kaynak GitHub deposu ve güncel sürümler: https://github.com/Diony-sour
 
 ---
 
-## 3. Tailscale Kurulumu (Evin Dışından / Arabadan PC'ye Bağlanmak İçin)
-Ev Wi-Fi'ındayken gerekmez ama dışarıdayken de telefonunun evdeki PC'ye ulaşması için şarttır (tamamen ücretsiz):
-1. **PC'ye kur:** https://tailscale.com/download/windows → indirip kur, Google/Microsoft hesabınla giriş yap (`Connected` yazmalı).
-2. **Telefona kur:** https://play.google.com/store/apps/details?id=com.tailscale.ipn → kur, **PC ile AYNI hesapla** giriş yap ve anahtarı aç (`Connected` olmalı).
+## 3. Telefon + PC Eşleştirme (TeamViewer / AnyDesk Mantığı — Ek Program Yok)
+1. PC'de yüzen **JARVIS Küresi**ne sağ tıkla → **"Telefon Eşleştir: ID ... • Şifre ..."** satırını gör (veya tıklayıp panoya kopyala).
+2. Telefonda **Jarvis** uygulamasını aç → alt menüden **Kurulum** sekmesine gir → **Hızlı PC Eşleştirme** kartına gel.
+3. Aynı Wi-Fi'daysan **Wi-Fi'da Bul**'a bas (ID otomatik gelir), veya dışarıdaysan 9 haneli **Jarvis ID** + 6 haneli **Şifre**yi yazıp **Tek Tuşla Eşleştir**'e bas.
+4. Gemini API anahtarın, kullanıcı adın ve şifreli köprü bilgileri iki cihaz arasında otomatik eşitlenir; evde Wi-Fi'dan, dışarıda 4.5G'den **uçtan uca şifreli** çalışmaya başlar. İstersen **Komuta** sekmesindeki **PC Ekranına Göz At (İsteğe Bağlı)** kartını açıp bilgisayar ekranını da anlık görebilirsin.
 
 ---
 

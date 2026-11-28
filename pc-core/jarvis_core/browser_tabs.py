@@ -15,6 +15,7 @@ _BROWSERS = ("brave.exe", "chrome.exe", "msedge.exe", "opera.exe", "vivaldi.exe"
 
 def list_open_browser_tabs() -> list[str]:
     ps_script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
         "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes; "
         "$r=[System.Windows.Automation.AutomationElement]::RootElement; "
         "$wc=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Window); "
@@ -29,6 +30,7 @@ def list_open_browser_tabs() -> list[str]:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=1.8,
             check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

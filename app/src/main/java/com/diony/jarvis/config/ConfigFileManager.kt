@@ -51,7 +51,8 @@ object ConfigFileManager {
                 pcTailscaleHost = obj.optString("pc_tailscale_host", existing.pcTailscaleHost).trim(),
                 pcLanHost = obj.optString("pc_lan_host", existing.pcLanHost).trim(),
                 pcPort = obj.optInt("pc_port", existing.pcPort).coerceIn(1024, 65535),
-                pcPairToken = obj.optString("pair_token", existing.pcPairToken).trim()
+                pcPairToken = obj.optString("pair_token", existing.pcPairToken).trim(),
+                pcJarvisId = obj.optString("pc_jarvis_id", existing.pcJarvisId).trim()
             )
 
             if (rawKey == TEMPLATE_PLACEHOLDER) {

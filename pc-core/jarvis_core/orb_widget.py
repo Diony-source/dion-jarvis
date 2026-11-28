@@ -213,7 +213,17 @@ class JarvisOrbWindow(QWidget):
             act.triggered.connect(lambda _=False, idx=dev["index"]: self.cb["select_speaker"](idx))
 
         menu.addSeparator()
+        jid = cfg.jarvis_id if "-" in cfg.jarvis_id or len(cfg.jarvis_id) != 9 else f"{cfg.jarvis_id[:3]}-{cfg.jarvis_id[3:6]}-{cfg.jarvis_id[6:9]}"
+        menu.addAction(f"Telefon Eşleştir: ID {jid} • Şifre {cfg.pair_pin}").triggered.connect(lambda: self._copy_pair_info(jid, cfg.pair_pin))
         menu.addAction("Sesi Test Et").triggered.connect(self.cb["test_voice"])
         menu.addAction("Web Kontrol Panelini Aç").triggered.connect(lambda: webbrowser.open(f"http://127.0.0.1:{cfg.port}"))
         menu.addAction("Kapat").triggered.connect(self.cb["quit_app"])
         menu.exec(pos)
+
+    def _copy_pair_info(self, jid: str, pin: str) -> None:
+        from PyQt6.QtWidgets import QApplication
+        cb = QApplication.clipboard()
+        if cb:
+            cb.setText(f"Jarvis ID: {jid} | Şifre: {pin}")
+        self.reply_lbl.setText(f"Kopyalandı → ID: {jid} • Şifre: {pin}")
+        self.adjustSize()

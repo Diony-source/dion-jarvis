@@ -49,6 +49,7 @@ fun SetupScreen(
     statusBanner: String?,
     onSaveSettings: (userName: String, apiKey: String, announceCalls: Boolean, lockScreen: Boolean) -> Unit,
     onSavePcLink: (tailscaleHost: String, lanHost: String, port: Int, pairToken: String) -> Unit,
+    onQuickPaired: (JarvisSettings) -> Unit,
     onImportJsonFile: () -> Unit,
     onExportTemplateFile: () -> Unit
 ) {
@@ -198,7 +199,7 @@ fun SetupScreen(
             }
         }
 
-        PcBridgeCard(settings = settings, onSavePcLink = onSavePcLink)
+        PcBridgeCard(settings = settings, onSavePcLink = onSavePcLink, onQuickPaired = onQuickPaired)
 
         Surface(shape = RoundedCornerShape(20.dp), color = JarvisColors.CardSurface) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

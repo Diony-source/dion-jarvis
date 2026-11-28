@@ -1,4 +1,4 @@
-"""PC Core configuration, Tailscale/LAN IP detection, and phone export."""
+"""PC Core configuration, hardware Jarvis ID, Pairing PIN, and Tailscale/LAN IP detection."""
 
 from __future__ import annotations
 
@@ -10,6 +10,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from jarvis_core.pair_crypto import compute_pc_jarvis_id, format_jarvis_id, normalize_jarvis_id
+
+
+def _new_pin() -> str:
+    return f"{secrets.randbelow(900000) + 100000}"
+
 
 @dataclass
 class PcConfig:
@@ -17,6 +23,9 @@ class PcConfig:
     gemini_api_key: str = ""
     port: int = 8765
     pair_token: str = ""
+    device_salt: str = ""
+    jarvis_id: str = ""
+    pair_pin: str = ""
     wake_word_threshold: float = 0.18
     pc_voice_enabled: bool = True
     input_device: int | None = None
@@ -37,14 +46,24 @@ class ConfigStore:
         self.config = self._load_or_create()
 
     def _load_or_create(self) -> PcConfig:
+        dirty = False
         if self.config_path.exists():
             try:
                 raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+                salt = str(raw.get("device_salt", "")).strip() or secrets.token_hex(8)
+                jid = normalize_jarvis_id(str(raw.get("jarvis_id", ""))) or compute_pc_jarvis_id(salt)
+                pin = str(raw.get("pair_pin", "")).strip() or _new_pin()
+                tok = str(raw.get("pair_token", "")).strip() or secrets.token_hex(32)
+                if not raw.get("device_salt") or not raw.get("jarvis_id") or not raw.get("pair_pin") or not raw.get("pair_token"):
+                    dirty = True
                 cfg = PcConfig(
                     user_name=str(raw.get("user_name", "Dion")).strip() or "Dion",
                     gemini_api_key=str(raw.get("gemini_api_key", "")).strip(),
                     port=int(raw.get("port", 8765)),
-                    pair_token=str(raw.get("pair_token", "")).strip(),
+                    pair_token=tok,
+                    device_salt=salt,
+                    jarvis_id=jid,
+                    pair_pin=pin,
                     wake_word_threshold=float(raw.get("wake_word_threshold", 0.18)),
                     pc_voice_enabled=bool(raw.get("pc_voice_enabled", True)),
                     input_device=raw.get("input_device"),
@@ -54,21 +73,27 @@ class ConfigStore:
                     wake_mode=str(raw.get("wake_mode", "jarvis")) if raw.get("wake_mode") in ("jarvis", "hey_jarvis", "both") else "jarvis",
                     speech_pause_seconds=max(1.5, min(6.0, float(raw.get("speech_pause_seconds", 3.4)))),
                 )
-                if not cfg.pair_token:
-                    cfg.pair_token = secrets.token_hex(32)
+                if dirty:
                     self._save(cfg)
                 return cfg
             except (OSError, ValueError, TypeError) as exc:
                 print(f"Config reload warning: {exc}")
-        cfg = PcConfig(pair_token=secrets.token_hex(32))
+
+        salt = secrets.token_hex(8)
+        cfg = PcConfig(pair_token=secrets.token_hex(32), device_salt=salt, jarvis_id=compute_pc_jarvis_id(salt), pair_pin=_new_pin())
         self._save(cfg)
         return cfg
 
     def _save(self, cfg: PcConfig) -> None:
-        self.config_path.write_text(
-            json.dumps(asdict(cfg), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        self.config_path.write_text(json.dumps(asdict(cfg), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def rotate_pair_pin(self) -> str:
+        pin = _new_pin()
+        self.update(pair_pin=pin)
+        return pin
+
+    def formatted_jarvis_id(self) -> str:
+        return format_jarvis_id(self.config.jarvis_id)
 
     def update(self, **kwargs: Any) -> PcConfig:
         data = asdict(self.config)
@@ -85,6 +110,12 @@ class ConfigStore:
             data["orb_size"] = "normal"
         if not str(data["pair_token"]).strip():
             data["pair_token"] = secrets.token_hex(32)
+        if not str(data.get("device_salt", "")).strip():
+            data["device_salt"] = secrets.token_hex(8)
+        if not normalize_jarvis_id(str(data.get("jarvis_id", ""))):
+            data["jarvis_id"] = compute_pc_jarvis_id(data["device_salt"])
+        if not str(data.get("pair_pin", "")).strip():
+            data["pair_pin"] = _new_pin()
         self.config = PcConfig(**data)
         self._save(self.config)
         return self.config
@@ -123,6 +154,7 @@ class ConfigStore:
         return {
             "user_name": self.config.user_name,
             "gemini_api_key": self.config.gemini_api_key or "BURAYA_GEMINI_API_KEY_YAZIN",
+            "pc_jarvis_id": self.config.jarvis_id,
             "pc_tailscale_host": self.detect_tailscale_ip(),
             "pc_lan_host": self.detect_lan_ip(),
             "pc_port": self.config.port,

@@ -10,7 +10,8 @@ data class JarvisSettings(
     val pcTailscaleHost: String = "",
     val pcLanHost: String = "",
     val pcPort: Int = 8765,
-    val pcPairToken: String = ""
+    val pcPairToken: String = "",
+    val pcJarvisId: String = ""
 ) {
     fun maskedApiKey(): String {
         val trimmed = geminiApiKey.trim()
@@ -19,6 +20,5 @@ data class JarvisSettings(
         return "${trimmed.take(4)}••••${trimmed.takeLast(4)}"
     }
 
-    fun hasPcConfig(): Boolean =
-        pcPairToken.isNotBlank() && (pcTailscaleHost.isNotBlank() || pcLanHost.isNotBlank())
+    fun hasPcConfig(): Boolean = pcPairToken.isNotBlank()
 }

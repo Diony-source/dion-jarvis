@@ -87,3 +87,29 @@ def capture_all_monitors(max_width: int = 1366) -> list[tuple[int, bytes, Monito
     except Exception as exc:
         print(f"Multi-monitor capture skipped: {exc}")
         return []
+
+
+def capture_monitor_by_index(monitor_idx: int = 1, max_width: int = 1152, quality: int = 72) -> tuple[bytes | None, MonitorRect | None]:
+    """Captures a single specific monitor (1-based index) to minimize vision token usage or for screen peek."""
+    try:
+        cx, cy = get_cursor_position()
+        with mss.MSS() as sct:
+            monitors = sct.monitors[1:] or sct.monitors
+            idx = max(0, min(len(monitors) - 1, int(monitor_idx) - 1))
+            shot = sct.grab(monitors[idx])
+            img = Image.frombytes("RGB", shot.size, shot.rgb)
+            mon = monitors[idx]
+            rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
+            if rect.left <= cx < rect.left + rect.width and rect.top <= cy < rect.top + rect.height:
+                rel_x = max(0, min(img.width - 1, cx - rect.left))
+                rel_y = max(0, min(img.height - 1, cy - rect.top))
+                ImageDraw.Draw(img).ellipse((rel_x - 10, rel_y - 10, rel_x + 10, rel_y + 10), outline=(56, 189, 248), width=2)
+            if img.width > max_width:
+                ratio = max_width / float(img.width)
+                img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True)
+            return buf.getvalue(), rect
+    except Exception as exc:
+        print(f"Single-monitor capture skipped: {exc}")
+        return None, None

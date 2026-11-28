@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import time
 from typing import Any
 
 import httpx
 
+from jarvis_core.expert_personas import build_expert_prompt_addon
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.ollama_fallback import try_local_ollama
 
@@ -16,13 +18,22 @@ logger = logging.getLogger("jarvis.gemini")
 
 
 class GeminiService:
-    """Calls Gemini Flash REST API with fast cascade, cognitive memory, and local Ollama backup."""
+    """Calls Gemini Flash REST API with fast cooldown cascade, cognitive memory, and Ollama backup."""
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
     DEFAULT_MODELS = ("gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
+    _cooldown_until: dict[str, float] = {}
 
     def __init__(self, memory_db: MemoryDb) -> None:
         self.memory_db = memory_db
+
+    @classmethod
+    def reset_cooldowns(cls) -> None:
+        cls._cooldown_until.clear()
+
+    @classmethod
+    def is_model_in_cooldown(cls, model: str) -> bool:
+        return cls._cooldown_until.get(model, 0.0) > time.monotonic()
 
     async def ask(self, api_key: str, user_name: str, prompt: str) -> str:
         _, text = await self._ask_with_status(api_key, user_name, prompt)
@@ -106,6 +117,9 @@ class GeminiService:
             "ortak yöneten Türkçe kişisel asistanı Jarvis'sin. Yanıtların kısa, net, markdown ve emoji içermeyen 1-3 cümle olsun."
         )
         if include_memory:
+            addon = build_expert_prompt_addon(prompt)
+            if addon:
+                sys_prompt += f"\n\n{addon}"
             ctx = self.memory_db.build_context_summary(prompt)
             if ctx:
                 sys_prompt += f"\n\nOrtak Hafıza Özeti:\n{ctx}"
@@ -124,20 +138,27 @@ class GeminiService:
 
     async def _execute_cascade(self, key: str, payload: dict[str, Any]) -> tuple[bool, str]:
         last_error = "Gemini sunucusuna ulaşılamadı."
+        candidates = [m for m in self.DEFAULT_MODELS if not self.is_model_in_cooldown(m)] or [self.DEFAULT_MODELS[1]]
         async with httpx.AsyncClient(timeout=8.5) as client:
-            for model in self.DEFAULT_MODELS:
+            for model in candidates:
                 ok, text = await self._post_generate(client, model, key, payload)
                 if ok:
                     return True, text
                 last_error = text
-                if not any(code in text for code in ("404", "429", "503", "Timeout", "timeout")):
+                if "404" in text:
+                    self._cooldown_until[model] = time.monotonic() + 600.0
+                elif "429" in text or "503" in text:
+                    self._cooldown_until[model] = time.monotonic() + 120.0
+                elif not any(code in text for code in ("Timeout", "timeout")):
                     return False, last_error
             for discovered in await self._discover_flash_models(client, key):
-                if discovered in self.DEFAULT_MODELS:
+                if discovered in self.DEFAULT_MODELS or self.is_model_in_cooldown(discovered):
                     continue
                 ok, text = await self._post_generate(client, discovered, key, payload)
                 if ok:
                     return True, text
+                if "429" in text or "503" in text:
+                    self._cooldown_until[discovered] = time.monotonic() + 120.0
                 last_error = text
         return False, last_error
 

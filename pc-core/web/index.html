@@ -73,7 +73,12 @@
         </div>
 
         <div class="card">
-          <h2>Kurulum, Tailscale &amp; Telefon Eşleştirme</h2>
+          <h2>Hızlı Telefon Eşleştirme &amp; Kurulum</h2>
+          <div class="pair-meta" id="pairMeta">Jarvis ID ve Şifre yükleniyor...</div>
+          <div class="btn-row">
+            <button id="rotatePinBtn" class="btn secondary">Şifre Yenile</button>
+            <a href="/api/export-phone-config" class="btn secondary">Yedek Dosya İndir</a>
+          </div>
           <label>Hitap İsmi
             <input id="userNameInput" type="text" />
           </label>
@@ -84,7 +89,6 @@
             <button id="saveSettingsBtn" class="btn primary">Kaydet</button>
             <button id="testGeminiBtn" class="btn secondary">Gemini Test Et</button>
             <button id="testAudioBtn" class="btn secondary">Sesi Test Et</button>
-            <a href="/api/export-phone-config" class="btn secondary">Telefon Dosyası İndir</a>
           </div>
           <label>Mikrofon Cihazı
             <select id="micSelect" style="width:100%;margin-top:5px;background:#0a0e14;color:#f1f5f9;border:1px solid #243244;border-radius:10px;padding:8px;"></select>

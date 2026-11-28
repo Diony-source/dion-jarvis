@@ -220,14 +220,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onSavePcLink = { ts, lan, port, token ->
-                                    settingsStore.update {
-                                        it.copy(
-                                            pcTailscaleHost = ts,
-                                            pcLanHost = lan,
-                                            pcPort = port,
-                                            pcPairToken = token
-                                        )
-                                    }
+                                    settingsStore.update { it.copy(pcTailscaleHost = ts, pcLanHost = lan, pcPort = port, pcPairToken = token) }
+                                    JarvisListenService.reconnectPc(this@MainActivity)
+                                },
+                                onQuickPaired = { updated ->
+                                    settingsStore.update { updated }
                                     JarvisListenService.reconnectPc(this@MainActivity)
                                 },
                                 onImportJsonFile = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
