@@ -1,4 +1,4 @@
-# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.14.0-beta`)
+# Dion Jarvis — Sıfırdan Adım Adım Kurulum Rehberi (`v0.15.0-beta`)
 
 Hiç teknik bilgin olmasa bile bu sırayı takip ederek hem PC hem Android telefonunu 5 dakikada bağlayabilirsin.
 Açık kaynak GitHub deposu ve güncel sürümler: https://github.com/Diony-source/dion-jarvis/releases

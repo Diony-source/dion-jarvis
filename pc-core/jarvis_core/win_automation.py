@@ -1,4 +1,4 @@
-"""Deterministic Windows GUI automation: window focus, clipboard paste, hotkeys, Discord, and browser tabs."""
+"""Deterministic Windows GUI automation: real window filtering, focus, hotkeys, Discord, and tabs."""
 
 from __future__ import annotations
 
@@ -7,43 +7,21 @@ import logging
 import re
 import subprocess
 import time
+from ctypes import wintypes
 from typing import Any
 
 import psutil
 
-from jarvis_core.screen_actor import get_active_window_title, is_click_safe
+from jarvis_core.browser_tabs import control_browser_tab
+from jarvis_core.input_driver import send_vk_chord, type_unicode_text
 
 logger = logging.getLogger("jarvis.winauto")
 
 _USER32 = getattr(ctypes, "windll", None) and ctypes.windll.user32
-_KERNEL32 = getattr(ctypes, "windll", None) and ctypes.windll.kernel32
 _SW_RESTORE = 9
-_KEYEVENTF_KEYUP = 0x0002
-_CF_UNICODETEXT = 13
-_GMEM_MOVEABLE = 0x0002
-_VK = {
-    "ctrl": 0x11,
-    "shift": 0x10,
-    "alt": 0x12,
-    "enter": 0x0D,
-    "esc": 0x1B,
-    "tab": 0x09,
-    "space": 0x20,
-    "k": 0x4B,
-    "m": 0x4D,
-    "t": 0x54,
-    "v": 0x56,
-    "w": 0x57,
-    "a": 0x41,
-}
-_APP_LAUNCH = {
-    "discord": "Update.exe --processStart Discord.exe",
-    "spotify": "spotify.exe",
-    "chrome": "chrome.exe",
-    "msedge": "msedge.exe",
-    "edge": "msedge.exe",
-}
-_BROWSERS = ("chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe")
+_VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "k": 0x4B, "m": 0x4D, "t": 0x54, "v": 0x56, "w": 0x57, "a": 0x41}
+_APP_LAUNCH = {"discord": "Update.exe --processStart Discord.exe", "spotify": "spotify.exe", "chrome": "chrome.exe", "brave": "brave.exe", "msedge": "msedge.exe"}
+_IGNORED_PROCS = {"textinputhost.exe", "applicationframehost.exe", "discordsystemhelper.exe", "spotifylauncher.exe"}
 
 
 def _fold_tr(text: str) -> str:
@@ -57,20 +35,29 @@ def list_open_windows() -> list[dict[str, Any]]:
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
     def _cb(hwnd: int, _lp: int) -> bool:
-        if _USER32.IsWindowVisible(hwnd):
-            ln = int(_USER32.GetWindowTextLengthW(hwnd))
-            if ln > 0:
-                buf = ctypes.create_unicode_buffer(ln + 1)
-                _USER32.GetWindowTextW(hwnd, buf, ln + 1)
-                pid = ctypes.c_ulong()
-                _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                try:
-                    proc = psutil.Process(pid.value).name()
-                except Exception:
-                    proc = ""
-                title = buf.value.strip()
-                if title and proc.lower() not in ("textinputhost.exe", "applicationframehost.exe"):
-                    out.append({"hwnd": int(hwnd), "pid": int(pid.value), "process": proc, "title": title})
+        if not _USER32.IsWindowVisible(hwnd):
+            return True
+        rect = wintypes.RECT()
+        if not _USER32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return True
+        width, height = int(rect.right - rect.left), int(rect.bottom - rect.top)
+        if width < 260 or height < 180:
+            return True
+        ln = int(_USER32.GetWindowTextLengthW(hwnd))
+        if ln <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(ln + 1)
+        _USER32.GetWindowTextW(hwnd, buf, ln + 1)
+        pid = ctypes.c_ulong()
+        _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        try:
+            proc = psutil.Process(pid.value).name()
+        except Exception:
+            proc = ""
+        title = buf.value.strip()
+        if title and proc.lower() not in _IGNORED_PROCS:
+            mon = 2 if rect.left >= 2560 else 1
+            out.append({"hwnd": int(hwnd), "pid": int(pid.value), "process": proc, "title": title, "monitor": mon, "rect": (rect.left, rect.top, width, height)})
         return True
 
     _USER32.EnumWindows(_cb, 0)
@@ -82,8 +69,7 @@ def _bring_to_front(hwnd: int) -> None:
         return
     if _USER32.IsIconic(hwnd):
         _USER32.ShowWindow(hwnd, _SW_RESTORE)
-    _USER32.keybd_event(0x12, 0, 0, 0)
-    _USER32.keybd_event(0x12, 0, _KEYEVENTF_KEYUP, 0)
+    send_vk_chord([0x12])
     _USER32.SetForegroundWindow(hwnd)
 
 
@@ -115,97 +101,35 @@ def focus_window(query: str) -> tuple[bool, str]:
 
 
 def press_hotkey(keys: list[str]) -> str:
-    if not _USER32 or not keys:
-        return "Tuş kombinasyonu desteklenmiyor."
     codes = [_VK[k.strip().lower()] for k in keys if k.strip().lower() in _VK]
     if not codes:
         return f"Bilinmeyen tuşlar: {keys}"
-    for code in codes:
-        _USER32.keybd_event(code, 0, 0, 0)
-        time.sleep(0.02)
-    for code in reversed(codes):
-        _USER32.keybd_event(code, 0, _KEYEVENTF_KEYUP, 0)
-        time.sleep(0.02)
+    send_vk_chord(codes)
     return "Tuş kombinasyonu gönderildi."
 
 
 def paste_text(text: str, press_enter: bool = False) -> str:
-    if not text or not _USER32 or not _KERNEL32:
-        return "Yazılacak metin boş."
-    if not is_click_safe(get_active_window_title()):
-        return "Güvenlik nedeniyle hassas pencerede otomatik yazma engellendi."
-    data = (text + "\0").encode("utf-16-le")
-    if not _USER32.OpenClipboard(0):
-        return "Pano açılamadı."
-    try:
-        _USER32.EmptyClipboard()
-        hmem = _KERNEL32.GlobalAlloc(_GMEM_MOVEABLE, len(data))
-        if not hmem:
-            return "Pano belleği ayrılamadı."
-        _KERNEL32.GlobalLock.restype = ctypes.c_void_p
-        ptr = _KERNEL32.GlobalLock(hmem)
-        ctypes.memmove(ptr, data, len(data))
-        _KERNEL32.GlobalUnlock(hmem)
-        _USER32.SetClipboardData(_CF_UNICODETEXT, hmem)
-    finally:
-        _USER32.CloseClipboard()
-    press_hotkey(["ctrl", "v"])
-    time.sleep(0.12)
-    if press_enter:
-        press_hotkey(["enter"])
-    return f"'{text[:40]}' yazıldı."
+    return type_unicode_text(text, press_enter=press_enter)
 
 
 def send_discord_message(recipient: str, message: str) -> str:
-    rec = recipient.strip()
-    msg = message.strip()
+    rec, msg = recipient.strip(), message.strip()
     if not rec or not msg:
         return "Discord için hem alıcı hem mesaj metni gerekli."
     ok, info = focus_window("discord")
     if not ok:
         return info
-    time.sleep(0.45)
-    press_hotkey(["ctrl", "k"])
-    time.sleep(0.38)
-    paste_text(rec, press_enter=False)
+    time.sleep(0.40)
+    send_vk_chord([0x1B])
+    time.sleep(0.08)
+    send_vk_chord([0x11, 0x4B])
+    time.sleep(0.42)
+    type_unicode_text(rec, press_enter=False)
+    time.sleep(0.55)
+    send_vk_chord([0x0D])
     time.sleep(0.50)
-    press_hotkey(["enter"])
-    time.sleep(0.45)
-    paste_text(msg, press_enter=True)
+    type_unicode_text(msg, press_enter=True)
     return f"Discord'da {rec} kişisine '{msg}' mesajını gönderdim."
 
 
-def control_browser_tab(tab_query: str, action: str = "switch") -> str:
-    wins = list_open_windows()
-    q_fold = _fold_tr(tab_query)
-    browser_wins = [w for w in wins if w["process"].lower() in _BROWSERS]
-    if not browser_wins:
-        return "Açık bir tarayıcı penceresi bulunamadı."
-    target = next((w for w in browser_wins if q_fold and q_fold in _fold_tr(w["title"])), browser_wins[0])
-    _bring_to_front(target["hwnd"])
-    time.sleep(0.28)
-    if q_fold and q_fold not in _fold_tr(target["title"]):
-        press_hotkey(["ctrl", "shift", "a"])
-        time.sleep(0.38)
-        paste_text(tab_query.strip(), press_enter=False)
-        time.sleep(0.45)
-        press_hotkey(["enter"])
-        time.sleep(0.40)
-
-    act = action.strip().lower()
-    if act in ("pause_video", "play_video", "toggle_video"):
-        press_hotkey(["esc"])
-        time.sleep(0.08)
-        press_hotkey(["k"])
-    elif act == "mute_tab":
-        press_hotkey(["m"])
-    elif act == "close_tab":
-        press_hotkey(["ctrl", "w"])
-    active = get_active_window_title() or target["title"]
-    if act in ("pause_video", "play_video", "toggle_video"):
-        return f"'{active}' sekmesindeki videonun oynatması değiştirildi."
-    if act == "close_tab":
-        return f"'{tab_query or active}' sekmesi kapatıldı."
-    if act == "mute_tab":
-        return f"'{active}' sekmesinin sesi değiştirildi."
-    return f"'{active}' sekmesine geçildi."
+__all__ = ["list_open_windows", "focus_window", "press_hotkey", "paste_text", "send_discord_message", "control_browser_tab"]

@@ -12,7 +12,7 @@ from jarvis_core.server import app
 
 def test_extract_wake_command_modes_and_bilingual_rescue() -> None:
     assert extract_wake_command("Jarvis", wake_mode="jarvis") == (True, "")
-    assert extract_wake_command("Hey Jarvis hava nasıl", wake_mode="jarvis") == (False, "")
+    assert extract_wake_command("Hey Jarvis hava nasıl", wake_mode="jarvis") == (True, "hava nasıl")
     assert extract_wake_command("Hey Jarvis hava nasıl", wake_mode="hey_jarvis") == (True, "hava nasıl")
     assert extract_wake_command("Jarvis hava nasıl", wake_mode="hey_jarvis") == (False, "")
     assert extract_wake_command("Hey Jarvis aç", wake_mode="both") == (True, "aç")
@@ -48,5 +48,5 @@ def test_clean_media_query_and_ota_endpoint() -> None:
     resp = client.get("/api/apk/latest")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["versionCode"] >= 8
+    assert data["versionCode"] >= 9
     assert "versionName" in data

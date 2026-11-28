@@ -45,10 +45,7 @@ def extract_wake_command(text: str, wake_mode: str = "jarvis") -> tuple[bool, st
 
     hey_m = re.search(rf"(?i)\bhey\s+(?:{alias_pat})\b", text.translate(_TR_MAP))
     if hey_m:
-        if wake_mode in ("hey_jarvis", "both"):
-            return True, text[hey_m.end() :].strip(" ,.:;!-")
-        if wake_mode == "jarvis":
-            return False, ""
+        return True, text[hey_m.end() :].strip(" ,.:;!-")
 
     if wake_mode in ("jarvis", "both"):
         for alias in WAKE_ALIASES:

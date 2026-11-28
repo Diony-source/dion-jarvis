@@ -1,9 +1,8 @@
-"""Executes VAD capture and multimodal voice/screen turns through the multi-step desktop agent."""
+"""Executes silent VAD capture and multimodal voice/screen turns through desktop agent."""
 
 from __future__ import annotations
 
 import asyncio
-import threading
 from typing import Any, Awaitable, Callable
 
 import numpy as np
@@ -16,21 +15,12 @@ from jarvis_core.memory_db import MemoryDb
 from jarvis_core.mic_stream import MicStream
 
 
-def play_wake_beep() -> None:
-    try:
-        import winsound
-        winsound.Beep(760, 65)
-    except Exception:
-        pass
-
-
 def capture_vad_speech(
     configured_mic: int | None,
     pause_seconds: float,
     is_ptt_active: Callable[[], bool],
     on_level: Callable[[float], None],
 ) -> tuple[list[np.ndarray], int, bool]:
-    threading.Thread(target=play_wake_beep, daemon=True).start()
     mic_idx = auto_pick_live_mic(configured_mic)
     sr = int(sd.query_devices(mic_idx, "input")["default_samplerate"])
     block = int(sr * 0.08)
@@ -82,10 +72,7 @@ def run_voice_turn(
     from jarvis_core import server
 
     if loop is not None:
-        fut = asyncio.run_coroutine_threadsafe(
-            server.run_voice_agent_turn(wav_bytes, prefilled_text),
-            loop,
-        )
+        fut = asyncio.run_coroutine_threadsafe(server.run_voice_agent_turn(wav_bytes, prefilled_text), loop)
         return fut.result(timeout=45.0)
 
     return asyncio.run(server.run_voice_agent_turn(wav_bytes, prefilled_text))

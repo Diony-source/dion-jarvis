@@ -1,4 +1,4 @@
-# Dion Jarvis (`v0.14.0-beta`)
+# Dion Jarvis (`v0.15.0-beta`)
 
 Windows masaüstünde yüzen ışıklı **JARVIS Küresi** ile **Android** telefonunu (Xiaomi HyperOS / MIUI dahil) tek bir ortak **İkinci Beyin (SQLite + Markdown)** hafızasında birleştiren, sıfır maliyetli (kendi ücretsiz Gemini API anahtarınla çalışan) çok adımlı Türkçe kişisel ajan.
 

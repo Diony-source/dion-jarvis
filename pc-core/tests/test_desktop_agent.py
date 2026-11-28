@@ -28,9 +28,10 @@ def test_desktop_agent_compound_steps_and_reobserve(tmp_path: Path, monkeypatch:
 
     calls: list[tuple] = []
     monkeypatch.setattr(desktop_agent, "send_discord_message", lambda r, m: calls.append(("discord", r, m)) or f"Discord'da {r} gönderildi")
-    monkeypatch.setattr(desktop_agent, "control_browser_tab", lambda t, a: calls.append(("tab", t, a)) or f"{t} durduruldu")
+    monkeypatch.setattr(desktop_agent, "control_browser_tab", lambda t, a, ret=False: calls.append(("tab", t, a)) or f"{t} durduruldu")
     monkeypatch.setattr(desktop_agent, "live_web_lookup", lambda q: "İstanbul: 14°C, parçalı bulutlu.")
-    monkeypatch.setattr(desktop_agent, "list_open_windows", lambda: [{"process": "Discord.exe", "title": "Discord"}])
+    monkeypatch.setattr(desktop_agent, "list_open_windows", lambda: [{"process": "Discord.exe", "title": "Discord", "monitor": 1}])
+    monkeypatch.setattr(desktop_agent, "list_open_browser_tabs", lambda: ["The Weeknd - YouTube"])
 
     turn_responses = iter([
         json.dumps({

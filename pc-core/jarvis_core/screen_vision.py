@@ -44,30 +44,46 @@ def find_monitor_for_point(monitors: list[dict], x: int, y: int) -> dict:
     return monitors[1] if len(monitors) > 1 else monitors[0]
 
 
+def _encode_monitor_img(sct: mss.MSS, mon: dict, cx: int, cy: int, max_width: int) -> tuple[bytes, MonitorRect]:
+    shot = sct.grab(mon)
+    img = Image.frombytes("RGB", shot.size, shot.rgb)
+    rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
+    if rect.left <= cx < rect.left + rect.width and rect.top <= cy < rect.top + rect.height:
+        rel_x = max(0, min(img.width - 1, cx - rect.left))
+        rel_y = max(0, min(img.height - 1, cy - rect.top))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((rel_x - 16, rel_y - 16, rel_x + 16, rel_y + 16), outline=(56, 189, 248), width=3)
+        draw.ellipse((rel_x - 4, rel_y - 4, rel_x + 4, rel_y + 4), fill=(34, 211, 238))
+    if img.width > max_width:
+        ratio = max_width / float(img.width)
+        img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=78, optimize=True)
+    return buf.getvalue(), rect
+
+
 def capture_cursor_monitor(max_width: int = 1536) -> tuple[bytes | None, MonitorRect | None]:
     """Captures the monitor under the mouse cursor and draws a subtle cyan reticle."""
     try:
         cx, cy = get_cursor_position()
         with mss.MSS() as sct:
             mon = find_monitor_for_point(sct.monitors, cx, cy)
-            shot = sct.grab(mon)
-            img = Image.frombytes("RGB", shot.size, shot.rgb)
-
-        rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
-        rel_x = max(0, min(img.width - 1, cx - rect.left))
-        rel_y = max(0, min(img.height - 1, cy - rect.top))
-
-        draw = ImageDraw.Draw(img)
-        draw.ellipse((rel_x - 16, rel_y - 16, rel_x + 16, rel_y + 16), outline=(56, 189, 248), width=3)
-        draw.ellipse((rel_x - 4, rel_y - 4, rel_x + 4, rel_y + 4), fill=(34, 211, 238))
-
-        if img.width > max_width:
-            ratio = max_width / float(img.width)
-            img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
-
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=75, optimize=True)
-        return buf.getvalue(), rect
+            return _encode_monitor_img(sct, mon, cx, cy, max_width)
     except Exception as exc:
         print(f"Screen capture skipped: {exc}")
         return None, None
+
+
+def capture_all_monitors(max_width: int = 1366) -> list[tuple[int, bytes, MonitorRect]]:
+    """Captures every active Windows monitor so dual-screen apps are all visible to the agent."""
+    try:
+        cx, cy = get_cursor_position()
+        results: list[tuple[int, bytes, MonitorRect]] = []
+        with mss.MSS() as sct:
+            for idx, mon in enumerate(sct.monitors[1:], start=1):
+                jpeg, rect = _encode_monitor_img(sct, mon, cx, cy, max_width)
+                results.append((idx, jpeg, rect))
+        return results
+    except Exception as exc:
+        print(f"Multi-monitor capture skipped: {exc}")
+        return []

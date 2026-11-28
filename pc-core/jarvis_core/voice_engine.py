@@ -27,15 +27,7 @@ logger = logging.getLogger("jarvis.voice")
 class PcVoiceEngine:
     """Handles Push-to-Talk (Ctrl+Alt), 'Jarvis'/'Hey Jarvis' wake modes, and instant TTS barge-in."""
 
-    def __init__(
-        self,
-        assets_dir: Path,
-        config_store: ConfigStore,
-        memory_db: MemoryDb,
-        gemini: GeminiService,
-        on_route_command: Callable[[str, str], Awaitable[dict[str, Any]]],
-        on_ui_event: Callable[[dict[str, Any]], None] | None = None,
-    ) -> None:
+    def __init__(self, assets_dir: Path, config_store: ConfigStore, memory_db: MemoryDb, gemini: GeminiService, on_route_command: Callable[[str, str], Awaitable[dict[str, Any]]], on_ui_event: Callable[[dict[str, Any]], None] | None = None) -> None:
         self.assets_dir = assets_dir
         self.config_store = config_store
         self.memory_db = memory_db
@@ -188,6 +180,15 @@ class PcVoiceEngine:
         if out:
             self._speak_turn_result(out)
 
+    def _process_pcm_16k(self, pcm_16k: np.ndarray) -> None:
+        out: dict[str, Any] | None = None
+        with self._busy_lock:
+            wav_bytes = pcm16_to_wav_bytes(pcm_16k, 16000)
+            self._emit({"phase": "thinking", "status": "Düşünüyor..."})
+            out = run_voice_turn(wav_bytes, "", self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
+        if out:
+            self._speak_turn_result(out)
+
     def _analyze_chunks_locked(self, chunks: list[np.ndarray], src_rate: int) -> dict[str, Any] | None:
         if not chunks:
             self._emit({"phase": "idle", "status": self.status})
@@ -229,6 +230,7 @@ class PcVoiceEngine:
             on_detected=self._vad_capture_and_process,
             on_error=lambda msg: (setattr(self, "running", False), self._emit({"phase": "idle", "status": msg})),
             on_wake_utterance=lambda cmd: threading.Thread(target=self._process_prefilled_text, args=(cmd,), daemon=True).start(),
+            on_wake_audio=lambda pcm: threading.Thread(target=self._process_pcm_16k, args=(pcm,), daemon=True).start(),
             is_tts_speaking=lambda: self.tts.is_speaking,
             get_tts_text=lambda: self.tts.current_text,
             on_barge_in=self._on_barge_in,

@@ -43,6 +43,7 @@ class GeminiService:
         prompt: str,
         wav_bytes: bytes | None = None,
         screenshot_jpeg: bytes | None = None,
+        monitor_images: list[tuple[int, bytes, Any]] | None = None,
     ) -> tuple[bool, str]:
         key = api_key.strip()
         if not key or key == "BURAYA_GEMINI_API_KEY_YAZIN":
@@ -51,7 +52,11 @@ class GeminiService:
         parts: list[dict[str, Any]] = []
         if wav_bytes:
             parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav_bytes).decode("ascii")}})
-        if screenshot_jpeg:
+        if monitor_images:
+            for idx, img_bytes, rect in monitor_images:
+                parts.append({"text": f"Ekran {idx} ({rect.width}x{rect.height}):"})
+                parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(img_bytes).decode("ascii")}})
+        elif screenshot_jpeg:
             parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(screenshot_jpeg).decode("ascii")}})
         parts.append({"text": prompt})
         payload = {
@@ -61,49 +66,13 @@ class GeminiService:
         }
         return await self._execute_cascade(key, payload)
 
-    async def ask_multimodal_voice(
-        self,
-        api_key: str,
-        user_name: str,
-        wav_bytes: bytes,
-        screenshot_jpeg: bytes | None = None,
-        active_window: str = "",
-    ) -> dict[str, Any]:
-        return await self._ask_structured_impl(
-            api_key=api_key,
-            user_name=user_name,
-            prompt="Ses kaydını çözümle ve JSON yanıtı ver.",
-            wav_bytes=wav_bytes,
-            screenshot_jpeg=screenshot_jpeg,
-            active_window=active_window,
-        )
+    async def ask_multimodal_voice(self, api_key: str, user_name: str, wav_bytes: bytes, screenshot_jpeg: bytes | None = None, active_window: str = "") -> dict[str, Any]:
+        return await self._ask_structured_impl(api_key, user_name, "Ses kaydını çözümle ve JSON yanıtı ver.", wav_bytes, screenshot_jpeg, active_window)
 
-    async def ask_structured(
-        self,
-        api_key: str,
-        user_name: str,
-        prompt: str,
-        screenshot_jpeg: bytes | None = None,
-        active_window: str = "",
-    ) -> dict[str, Any]:
-        return await self._ask_structured_impl(
-            api_key=api_key,
-            user_name=user_name,
-            prompt=prompt,
-            wav_bytes=None,
-            screenshot_jpeg=screenshot_jpeg,
-            active_window=active_window,
-        )
+    async def ask_structured(self, api_key: str, user_name: str, prompt: str, screenshot_jpeg: bytes | None = None, active_window: str = "") -> dict[str, Any]:
+        return await self._ask_structured_impl(api_key, user_name, prompt, None, screenshot_jpeg, active_window)
 
-    async def _ask_structured_impl(
-        self,
-        api_key: str,
-        user_name: str,
-        prompt: str,
-        wav_bytes: bytes | None,
-        screenshot_jpeg: bytes | None,
-        active_window: str,
-    ) -> dict[str, Any]:
+    async def _ask_structured_impl(self, api_key: str, user_name: str, prompt: str, wav_bytes: bytes | None, screenshot_jpeg: bytes | None, active_window: str) -> dict[str, Any]:
         ctx = self.memory_db.build_context_summary(prompt)
         win_line = f"\nAktif Pencere: {active_window}" if active_window else ""
         sys_prompt = (
