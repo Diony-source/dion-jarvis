@@ -12,6 +12,12 @@ app/build/
 *.apk
 Jarvis-beta.apk
 
+# PC Core runtime & secrets
+pc-core/.venv/
+pc-core/data/
+pc-core/**/__pycache__/
+*.pyc
+
 # Signing & Secrets
 *.jks
 *.keystore

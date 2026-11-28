@@ -2,6 +2,7 @@ package com.diony.jarvis.domain
 
 import android.content.Context
 import com.diony.jarvis.ai.GeminiClient
+import com.diony.jarvis.bridge.PcBridgeClient
 import com.diony.jarvis.system.SystemCommandExecutor
 import com.diony.jarvis.telephony.CallActionExecutor
 import com.diony.jarvis.telephony.SpeakerRouteCoordinator
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 class AndroidJarvisGateway(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val pcBridge: PcBridgeClient? = null,
     private val geminiClient: GeminiClient = GeminiClient()
 ) : JarvisActionGateway {
 
@@ -25,11 +27,9 @@ class AndroidJarvisGateway(
         }
     }
 
-    override fun answerIncomingCall(speakerphone: Boolean): String =
-        callExecutor.answerCall(speakerphone, scope)
+    override fun answerIncomingCall(speakerphone: Boolean): String = callExecutor.answerCall(speakerphone, scope)
 
-    override fun rejectIncomingCall(): String =
-        callExecutor.rejectCall()
+    override fun rejectIncomingCall(): String = callExecutor.rejectCall()
 
     override fun switchSpeakerphone(enable: Boolean): String {
         val ok = SpeakerRouteCoordinator.setSpeakerphone(context, enable, respectCarBluetooth = false)
@@ -67,7 +67,22 @@ class AndroidJarvisGateway(
     override fun openAppOrMap(query: String, isNavigation: Boolean): String =
         systemExecutor.openAppOrNavigation(query, isNavigation)
 
+    override fun saveNoteToPc(content: String): Boolean =
+        pcBridge?.syncOrQueueMemory("note", content) ?: false
+
+    override fun saveTaskToPc(title: String): Boolean =
+        pcBridge?.syncOrQueueMemory("task", title) ?: false
+
+    override suspend fun forwardToPc(command: String): String? =
+        pcBridge?.sendPcCommand(command)
+
+    override fun logTurnToPc(userText: String, jarvisReply: String) {
+        pcBridge?.syncOrQueueMemory("log", userText, jarvisReply)
+    }
+
     override suspend fun askGemini(apiKey: String, userName: String, prompt: String): String {
+        val pcReply = pcBridge?.sendPcCommand(prompt)
+        if (!pcReply.isNullOrBlank()) return pcReply
         return when (val result = geminiClient.ask(apiKey, userName, prompt)) {
             is GeminiClient.ApiResult.Success -> result.text
             is GeminiClient.ApiResult.Error -> result.message

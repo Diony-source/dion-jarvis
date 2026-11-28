@@ -26,7 +26,11 @@ class SettingsStore(context: Context) {
             s.copy(
                 userName = s.userName.trim().ifEmpty { "Dion" },
                 geminiApiKey = s.geminiApiKey.trim(),
-                wakeWordThreshold = s.wakeWordThreshold.coerceIn(0.05f, 0.70f)
+                wakeWordThreshold = s.wakeWordThreshold.coerceIn(0.05f, 0.70f),
+                pcTailscaleHost = s.pcTailscaleHost.trim(),
+                pcLanHost = s.pcLanHost.trim(),
+                pcPort = s.pcPort.coerceIn(1024, 65535),
+                pcPairToken = s.pcPairToken.trim()
             )
         }
         plainPrefs.edit()
@@ -35,9 +39,13 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_ANNOUNCE_CALLS, updated.announceIncomingCalls)
             .putBoolean(KEY_ANNOUNCE_WA, updated.announceWhatsappSender)
             .putBoolean(KEY_LISTEN_LOCKSCREEN, updated.listenOnLockScreen)
+            .putString(KEY_PC_TAILSCALE, updated.pcTailscaleHost)
+            .putString(KEY_PC_LAN, updated.pcLanHost)
+            .putInt(KEY_PC_PORT, updated.pcPort)
             .apply()
         secretPrefs.edit()
             .putString(KEY_GEMINI_API, updated.geminiApiKey)
+            .putString(KEY_PC_TOKEN, updated.pcPairToken)
             .apply()
         _settings.value = updated
     }
@@ -55,7 +63,11 @@ class SettingsStore(context: Context) {
             wakeWordThreshold = plainPrefs.getFloat(KEY_THRESHOLD, 0.18f).coerceIn(0.05f, 0.70f),
             announceIncomingCalls = plainPrefs.getBoolean(KEY_ANNOUNCE_CALLS, true),
             announceWhatsappSender = plainPrefs.getBoolean(KEY_ANNOUNCE_WA, true),
-            listenOnLockScreen = plainPrefs.getBoolean(KEY_LISTEN_LOCKSCREEN, true)
+            listenOnLockScreen = plainPrefs.getBoolean(KEY_LISTEN_LOCKSCREEN, true),
+            pcTailscaleHost = plainPrefs.getString(KEY_PC_TAILSCALE, "") ?: "",
+            pcLanHost = plainPrefs.getString(KEY_PC_LAN, "") ?: "",
+            pcPort = plainPrefs.getInt(KEY_PC_PORT, 8765),
+            pcPairToken = secretPrefs.getString(KEY_PC_TOKEN, "") ?: ""
         )
     }
 
@@ -72,7 +84,7 @@ class SettingsStore(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         } catch (e: Exception) {
-            Log.w(TAG, "EncryptedSharedPreferences unavailable, falling back to private prefs: ${e.javaClass.simpleName}")
+            Log.w(TAG, "EncryptedSharedPreferences unavailable: ${e.javaClass.simpleName}")
             ctx.getSharedPreferences(SECRET_FALLBACK_NAME, Context.MODE_PRIVATE)
         }
     }
@@ -89,5 +101,9 @@ class SettingsStore(context: Context) {
         private const val KEY_ANNOUNCE_WA = "announce_whatsapp"
         private const val KEY_LISTEN_LOCKSCREEN = "listen_lockscreen"
         private const val KEY_SERVICE_ENABLED = "service_enabled"
+        private const val KEY_PC_TAILSCALE = "pc_tailscale_host"
+        private const val KEY_PC_LAN = "pc_lan_host"
+        private const val KEY_PC_PORT = "pc_port"
+        private const val KEY_PC_TOKEN = "pc_pair_token"
     }
 }

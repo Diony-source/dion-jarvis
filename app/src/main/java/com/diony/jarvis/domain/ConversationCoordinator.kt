@@ -27,6 +27,10 @@ interface JarvisActionGateway {
     fun queryStatus(askTime: Boolean, askBattery: Boolean): String
     fun adjustVolume(direction: Int, maxOut: Boolean): String
     fun openAppOrMap(query: String, isNavigation: Boolean): String
+    fun saveNoteToPc(content: String): Boolean = false
+    fun saveTaskToPc(title: String): Boolean = false
+    suspend fun forwardToPc(command: String): String? = null
+    fun logTurnToPc(userText: String, jarvisReply: String) = Unit
     suspend fun askGemini(apiKey: String, userName: String, prompt: String): String
 }
 
@@ -149,8 +153,29 @@ class ConversationCoordinator(private val gateway: JarvisActionGateway) {
             is JarvisIntent.QueryStatus -> TurnResult(gateway.queryStatus(intent.askTime, intent.askBattery))
             is JarvisIntent.AdjustVolume -> TurnResult(gateway.adjustVolume(intent.direction, intent.maxOut))
             is JarvisIntent.OpenAppOrMap -> TurnResult(gateway.openAppOrMap(intent.query, intent.isNavigation))
+            is JarvisIntent.SaveNote -> {
+                val synced = gateway.saveNoteToPc(intent.content)
+                val msg = if (synced) "Notunu PC hafızasına kaydettim: ${intent.content}"
+                else "Notunu telefona kaydettim, PC bağlanınca aktaracağım."
+                TurnResult(msg)
+            }
+            is JarvisIntent.SaveTask -> {
+                val synced = gateway.saveTaskToPc(intent.title)
+                val msg = if (synced) "Görev listene ekledim: ${intent.title}"
+                else "Görevi kuyruğa aldım, PC bağlanınca aktaracağım."
+                TurnResult(msg)
+            }
+            is JarvisIntent.ReadMemory -> {
+                val pcReply = gateway.forwardToPc(intent.query)
+                TurnResult(pcReply ?: "Ortak hafızayı okumak için PC bağlantısı şu an çevrimdışı.")
+            }
+            is JarvisIntent.ForwardToPc -> {
+                val pcReply = gateway.forwardToPc(intent.command)
+                TurnResult(pcReply ?: "Bilgisayara ulaşılamadı. Tailscale veya Wi-Fi köprüsünü kontrol et.")
+            }
             is JarvisIntent.GeneralQuestion -> {
                 val reply = gateway.askGemini(settings.geminiApiKey, settings.userName, intent.prompt)
+                gateway.logTurnToPc(intent.prompt, reply)
                 TurnResult(reply)
             }
         }

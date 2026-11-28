@@ -89,6 +89,11 @@ fun HudScreen(
                             color = if (hud.serviceRunning) JarvisColors.CyanGlow else JarvisColors.TextMuted,
                             fontSize = 13.sp
                         )
+                        Text(
+                            text = "${hud.pcHostLabel} • Kuyruk: ${hud.offlineQueueCount}",
+                            color = if (hud.pcConnected) JarvisColors.EmeraldOk else JarvisColors.TextMuted,
+                            fontSize = 12.sp
+                        )
                     }
                     Switch(checked = hud.serviceRunning, onCheckedChange = onToggleGuard)
                 }
@@ -174,7 +179,13 @@ fun HudScreen(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("Saat ve şarj kaç", "Eren abimi hoparlörde ara", "Son mesajı oku", "Cevap yaz yoldayım").forEach { chip ->
+                    listOf(
+                        "Saat ve şarj kaç",
+                        "Not al yarın Eren abiyle görüş",
+                        "Eren abimi hoparlörde ara",
+                        "Son mesajı oku",
+                        "Cevap yaz yoldayım"
+                    ).forEach { chip ->
                         AssistChip(
                             onClick = { onSimulateCommand(chip) },
                             label = { Text(chip, fontSize = 12.sp) }

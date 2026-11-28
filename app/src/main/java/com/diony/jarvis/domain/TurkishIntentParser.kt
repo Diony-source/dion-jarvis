@@ -32,6 +32,7 @@ object TurkishIntentParser {
         val wantsSpeaker = speakerTokens.any { folded.contains(it) }
 
         parseCallControl(folded, wantsSpeaker)?.let { return it }
+        parseMemoryAndPc(original, folded)?.let { return it }
         parseWhatsapp(original, folded)?.let { return it }
         parseOutgoingCall(original, folded, wantsSpeaker)?.let { return it }
         parseSystemControls(original, folded)?.let { return it }
@@ -59,6 +60,26 @@ object TurkishIntentParser {
         val speakerSwitchOff = listOf("hoparloru kapat", "hoparlorden cik", "ahizeye gec", "ahizeye al")
         if (speakerSwitchOff.any { folded.contains(it) }) return JarvisIntent.SwitchSpeakerphone(false)
 
+        return null
+    }
+
+    private fun parseMemoryAndPc(original: String, folded: String): JarvisIntent? {
+        if (folded.startsWith("not al ") || folded.startsWith("not ekle ")) {
+            val content = original.replace(Regex("^(?i)(not al|not ekle)\\s*[:,-]?\\s*"), "").trim()
+            if (content.isNotEmpty()) return JarvisIntent.SaveNote(content)
+        }
+        if (folded.startsWith("gorev ekle ") || folded.startsWith("yapilacak ekle ")) {
+            val title = original.replace(Regex("^(?i)(görev ekle|gorev ekle|yapılacak ekle|yapilacak ekle)\\s*[:,-]?\\s*"), "").trim()
+            if (title.isNotEmpty()) return JarvisIntent.SaveTask(title)
+        }
+        if (folded.contains("notlarimi oku") || folded.contains("ne not almistim") || folded.contains("gorevlerimi oku")) {
+            return JarvisIntent.ReadMemory(original)
+        }
+        if (folded.startsWith("bilgisayarda ") || folded.startsWith("pc de ") || folded.startsWith("pc'de ") ||
+            (folded.contains("bilgisayari") && folded.contains("kapat"))
+        ) {
+            return JarvisIntent.ForwardToPc(original)
+        }
         return null
     }
 

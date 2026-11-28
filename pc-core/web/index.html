@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dion Jarvis • PC Komuta Merkezi</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>Dion Jarvis <span class="badge">PC Çekirdek</span></h1>
+        <p class="sub" id="networkInfo">Ağ bilgileri yükleniyor...</p>
+      </div>
+      <div class="status-pills">
+        <span class="pill" id="phonePill">Telefon: Çevrimdışı</span>
+        <span class="pill" id="voicePill">Mikrofon: Kapalı</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-head">
+          <h2>Komuta &amp; Ses</h2>
+          <div class="btn-row">
+            <button id="voiceToggleBtn" class="btn secondary">Hey Jarvis Aç/Kapat</button>
+            <button id="listenNowBtn" class="btn primary">Şimdi Dinle</button>
+          </div>
+        </div>
+
+        <form id="cmdForm" class="cmd-form">
+          <input id="cmdInput" type="text" placeholder="Ör: Not al yarın 15'te Eren abiyle görüşeceğim" autocomplete="off" />
+          <button type="submit" class="btn primary">Gönder</button>
+        </form>
+
+        <div class="chips">
+          <button type="button" class="chip" data-cmd="sistem durumu">Sistem Durumu</button>
+          <button type="button" class="chip" data-cmd="Not al yarın Eren abiyle görüş">Not Al</button>
+          <button type="button" class="chip" data-cmd="notlarımı oku">Notları Oku</button>
+          <button type="button" class="chip" data-cmd="Eren abimi hoparlörde ara">Telefonda Ara</button>
+          <button type="button" class="chip" data-cmd="son WhatsApp mesajını oku">WhatsApp Oku</button>
+        </div>
+
+        <div id="pendingBox" class="pending-box hidden">
+          <p class="pending-title">Güvenlik Onayı Gerekiyor</p>
+          <p id="pendingSummary"></p>
+          <div class="btn-row">
+            <button id="confirmBtn" class="btn success">ONAYLA</button>
+            <button id="cancelBtn" class="btn danger">İPTAL</button>
+          </div>
+        </div>
+
+        <div class="reply-box">
+          <span class="label">Son Jarvis Yanıtı</span>
+          <p id="lastReply">Hazır. Komut yazabilir veya telefonunu eşleştirebilirsin.</p>
+        </div>
+
+        <h3>Ortak Konuşma Akışı (PC + Telefon)</h3>
+        <ul id="historyList" class="list"></ul>
+      </section>
+
+      <section class="stack">
+        <div class="card">
+          <h2>Ortak Hafıza (Notlar &amp; Görevler)</h2>
+          <h3>Notlar</h3>
+          <ul id="notesList" class="list compact"></ul>
+          <h3>Görevler</h3>
+          <ul id="tasksList" class="list compact"></ul>
+        </div>
+
+        <div class="card">
+          <h2>Kurulum, Tailscale &amp; Telefon Eşleştirme</h2>
+          <label>Hitap İsmi
+            <input id="userNameInput" type="text" />
+          </label>
+          <label>Ücretsiz Gemini API Anahtarı (<span id="maskedKeyLabel">-</span>)
+            <input id="apiKeyInput" type="password" placeholder="AIza..." />
+          </label>
+          <div class="btn-row">
+            <button id="saveSettingsBtn" class="btn primary">Kaydet</button>
+            <button id="testGeminiBtn" class="btn secondary">Gemini Test Et</button>
+            <a href="/api/export-phone-config" class="btn secondary">Telefon Dosyası İndir</a>
+          </div>
+          <p id="settingsFeedback" class="feedback"></p>
+          <div class="pair-meta" id="pairMeta"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

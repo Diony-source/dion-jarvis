@@ -1,27 +1,22 @@
-# Dion Jarvis — Android Kurulum Rehberi
+# Dion Jarvis — PC + Android Birleşik Kurulum Rehberi
 
-Hedef cihazlar: **Xiaomi Redmi Note 11 Pro (Android 13 / MIUI 14)** ve **Xiaomi Redmi Note 13 (Android 15 / HyperOS)**
+## 1. PC Tarafı (Ana Beyin & Ortak Hafıza)
+1. **Tailscale (Dışarıdan/Arabadan PC'ye Bağlanmak İçin):** Bilgisayarında başlat menüsünden **Tailscale**'i aç ve Google/Microsoft hesabınla giriş yap.
+2. **PC Jarvis'i Başlat:** [JARVIS_PC_BASLAT.bat](file:///c:/Users/Diony/Desktop/dion-jarvis/JARVIS_PC_BASLAT.bat) dosyasına çift tıkla. Tarayıcıda `http://127.0.0.1:8765` açılır.
+3. Sağ alttaki **Kurulum** bölümüne ücretsiz Google AI Studio (`aistudio.google.com/apikey`) Gemini anahtarını yapıştır → **Kaydet**.
+4. **"Telefon Dosyası İndir"** butonuna bas; inen `jarvis-config.json` dosyasını telefonuna at.
+5. PC mikrofonundan `"Hey Jarvis"` demek istersen üstteki **Hey Jarvis Aç/Kapat** düğmesini aç.
 
-## 1. Telefona Kurulum (Dion & Arkadaşı İçin)
-1. `Jarvis-beta.apk` dosyasını telefona atıp dokunun (*"Bilinmeyen uygulamalara izin ver"* uyarısını onaylayın).
-2. Uygulamayı açın ve **İzinler** sekmesindeki 5 adımı sırasıyla açın:
-   - **Mikrofon, Rehber, Arama, Bildirim**
-   - **WhatsApp Bildirim Okuyucu** *(WhatsApp'a ban riski olmadan erişim sağlar)*
-   - **Üstte Göster** *(Kilit ekranında Jarvis penceresini açar)*
-   - **Pil Tasarrufu: Kısıtlama Yok**
-   - **Erişilebilirlik → İndirilen Uygulamalar → Dion Jarvis Hoparlör Yardımcısı** *(Aramada hoparlör garantisi)*
-3. Xiaomi'ye özel alt kutudan:
-   - **Otomatik Başlat** → Açık
-   - **Diğer İzinler** → *Kilit ekranında göster* ve *Arka planda yürütülürken açılır pencereleri görüntüle* → **Her Zaman İzin Ver**
+## 2. Telefon Tarafı (Redmi Note 13 HyperOS & Redmi Note 11 Pro MIUI 14)
+1. `Jarvis-beta.apk` (`v0.10.0-beta`) dosyasını telefona kur.
+2. Arabadan/dışarıdan evdeki PC'ye erişim için telefona da Play Store'dan **Tailscale** kurup **aynı hesapla** giriş yap.
+3. Jarvis uygulamasında **Kurulum** → **Dosyadan İçe Aktar** deyip PC'den indirdiğin `jarvis-config.json` dosyasını seç (`PC Bağlı` ışığı yeşil yanar).
+4. **İzinler** sekmesinden 5 izni ve Xiaomi **Otomatik Başlat** / **Kilit Ekranında Göster** izinlerini aç.
 
-## 2. Ücretsiz Gemini API Anahtarı Bağlama (Arkadaşına Gönderirken)
-Arama, hoparlör ve WhatsApp okuma/yanıtlama **API anahtarsız** çalışır. Genel sorular için:
-- **Yöntem A (Uygulama İçinden):** **Kurulum** sekmesine gir → *"1. Anahtar Al"* (`aistudio.google.com/apikey` — ücretsiz) → Anahtarı kopyala → *"2. Yapıştır"* → **Kaydet** → *"3. Bağlantıyı Test Et"*.
-- **Yöntem B (Dosya ile):** `jarvis-kurulum-ornegi.json` içindeki `BURAYA_GEMINI_API_KEY_YAZIN` yerine anahtarını yaz, telefona at ve **Kurulum** sekmesinden **"Dosyadan İçe Aktar"** butonuna bas.
+## 3. Arkadaşına Paylaşırken
+- Kendi PC'ni paylaşmak istemiyorsan arkadaşına yalnızca `Jarvis-beta.apk` + [jarvis-kurulum-ornegi.json](file:///c:/Users/Diony/Desktop/dion-jarvis/jarvis-kurulum-ornegi.json) at; kendi Gemini anahtarını girip kullanır.
+- Arkadaşın da kendi PC'sinde aynı sistemi kurmak isterse bu klasörü (`JARVIS_PC_BASLAT.bat` dahil) kullanabilir.
 
-## 3. Örnek Sesli Komutlar
-- *"Hey Jarvis"* → **"Eren abimi hoparlörde ara"**
-- *"Hey Jarvis"* → **"Hoparlörde aç"** / **"Meşgule at"** / **"Hoparlöre geç"**
-- *"Hey Jarvis"* → **"Son WhatsApp mesajını oku"**
-- *"Hey Jarvis"* → **"Cevap yaz 10 dakikaya oradayım"** → *(Jarvis geri okur)* → **"Gönder"** veya **"İptal"**
-- *"Hey Jarvis"* → **"Feneri aç"**, **"Sabah 8 buçuğa alarm kur"**, **"Saat ve şarj kaç"**, **"Kadıköy'e yol tarifi aç"**
+## 4. Güvenlik Kalkanı (PC Yetkileri)
+- `C:\Windows\System32`, `Program Files`, disk formatlama, `HKLM` ve kök dizin silme komutları **kesin engellidir**.
+- PC kapatma veya PowerShell komutu çalıştırma gibi kritik işlemler her zaman senin **"Onayla"** demeni bekler.

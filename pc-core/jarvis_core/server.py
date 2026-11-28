@@ -1,0 +1,217 @@
+"""FastAPI server exposing the Obsidian PC HUD, REST endpoints, and WS Bridge."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from jarvis_core.bridge_hub import BridgeHub
+from jarvis_core.config_store import ConfigStore
+from jarvis_core.gemini_service import GeminiService
+from jarvis_core.memory_db import MemoryDb
+from jarvis_core.pc_executor import PcExecutor
+from jarvis_core.turkish_router import TurkishRouter
+from jarvis_core.voice_engine import PcVoiceEngine
+
+PC_CORE_ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = PC_CORE_ROOT / "web"
+ASSETS_DIR = PC_CORE_ROOT.parent / "app" / "src" / "main" / "assets"
+
+config_store = ConfigStore(PC_CORE_ROOT / "data")
+memory_db = MemoryDb(PC_CORE_ROOT / "data" / "jarvis_memory.db")
+executor = PcExecutor()
+gemini = GeminiService(memory_db)
+bridge = BridgeHub(memory_db)
+router = TurkishRouter(config_store, memory_db, executor, gemini, bridge)
+
+
+async def _handle_voice_text(text: str) -> str:
+    res = await router.handle(text, source="pc-voice")
+    await bridge.broadcast_hud({"type": "memory_updated"})
+    return str(res["reply"])
+
+
+voice_engine = PcVoiceEngine(
+    assets_dir=ASSETS_DIR,
+    on_command=_handle_voice_text,
+    get_threshold=lambda: config_store.config.wake_word_threshold,
+)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if config_store.config.pc_voice_enabled:
+        voice_engine.start(asyncio.get_running_loop())
+    yield
+    voice_engine.stop()
+    memory_db.close()
+
+
+app = FastAPI(title="Dion Jarvis PC Core", version="0.10.0-beta", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+
+class CommandBody(BaseModel):
+    text: str
+    source: str = "pc-hud"
+
+
+class SettingsBody(BaseModel):
+    user_name: str | None = None
+    gemini_api_key: str | None = None
+    wake_word_threshold: float | None = None
+    pc_voice_enabled: bool | None = None
+
+
+class TestGeminiBody(BaseModel):
+    gemini_api_key: str
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/api/state")
+async def get_state() -> dict[str, Any]:
+    return {
+        "user_name": config_store.config.user_name,
+        "masked_api_key": config_store.masked_key(),
+        "has_api_key": bool(config_store.config.gemini_api_key),
+        "tailscale_ip": config_store.detect_tailscale_ip(),
+        "lan_ip": config_store.detect_lan_ip(),
+        "port": config_store.config.port,
+        "pair_token": config_store.config.pair_token,
+        "phone_connected": bridge.is_phone_connected(),
+        "connected_devices": bridge.connected_devices(),
+        "voice_running": voice_engine.running,
+        "voice_status": voice_engine.status,
+        "wake_word_threshold": config_store.config.wake_word_threshold,
+        "pending_action": router._pending_dict(),
+        "notes": memory_db.list_notes(limit=20),
+        "tasks": memory_db.list_tasks(include_done=True, limit=25),
+        "history": memory_db.recent_conversations(limit=20),
+    }
+
+
+@app.post("/api/command")
+async def run_command(body: CommandBody) -> dict[str, Any]:
+    result = await router.handle(body.text, source=body.source)
+    await bridge.broadcast_hud({"type": "memory_updated"})
+    return result
+
+
+@app.post("/api/confirm/{action_id}")
+async def confirm_action(action_id: str) -> dict[str, Any]:
+    reply = executor.confirm_pending(action_id)
+    memory_db.log_conversation("pc-hud", f"Onay ({action_id})", reply)
+    await bridge.broadcast_hud({"type": "memory_updated"})
+    return {"reply": reply, "pending": router._pending_dict()}
+
+
+@app.post("/api/cancel/{action_id}")
+async def cancel_action(action_id: str) -> dict[str, Any]:
+    reply = executor.cancel_pending()
+    memory_db.log_conversation("pc-hud", f"İptal ({action_id})", reply)
+    await bridge.broadcast_hud({"type": "memory_updated"})
+    return {"reply": reply, "pending": router._pending_dict()}
+
+
+@app.post("/api/tasks/{task_id}/complete")
+async def complete_task(task_id: int) -> dict[str, Any]:
+    ok = memory_db.complete_task(task_id)
+    await bridge.broadcast_hud({"type": "memory_updated"})
+    return {"ok": ok}
+
+
+@app.post("/api/settings")
+async def update_settings(body: SettingsBody) -> dict[str, Any]:
+    cfg = config_store.update(
+        user_name=body.user_name,
+        gemini_api_key=body.gemini_api_key,
+        wake_word_threshold=body.wake_word_threshold,
+        pc_voice_enabled=body.pc_voice_enabled,
+    )
+    return {"ok": True, "user_name": cfg.user_name, "masked_api_key": config_store.masked_key()}
+
+
+@app.post("/api/test-gemini")
+async def test_gemini(body: TestGeminiBody) -> dict[str, Any]:
+    ok, message = await gemini.test_connection(body.gemini_api_key)
+    return {"ok": ok, "message": message}
+
+
+@app.get("/api/export-phone-config")
+async def export_phone_config() -> JSONResponse:
+    payload = config_store.export_phone_config()
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": 'attachment; filename="jarvis-config.json"'},
+    )
+
+
+@app.post("/api/voice/toggle")
+async def toggle_voice() -> dict[str, Any]:
+    if voice_engine.running:
+        voice_engine.stop()
+        config_store.update(pc_voice_enabled=False)
+        return {"running": False, "status": voice_engine.status}
+    ok, status = voice_engine.start(asyncio.get_running_loop())
+    config_store.update(pc_voice_enabled=ok)
+    return {"running": ok, "status": status}
+
+
+@app.post("/api/voice/listen")
+async def listen_now() -> dict[str, Any]:
+    voice_engine._loop = asyncio.get_running_loop()
+    voice_engine.listen_once_async()
+    return {"ok": True}
+
+
+@app.websocket("/ws/hud")
+async def hud_ws(ws: WebSocket) -> None:
+    await ws.accept()
+    bridge.hud_sockets.add(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        bridge.hud_sockets.discard(ws)
+
+
+@app.websocket("/ws/device")
+async def device_ws(
+    ws: WebSocket,
+    authorization: str | None = Header(default=None),
+    device_id: str = "android-phone",
+) -> None:
+    token = (authorization or "").replace("Bearer ", "").strip()
+    if not token:
+        token = ws.query_params.get("token", "")
+    if not bridge.verify_token(token, config_store.config.pair_token):
+        await ws.close(code=4401)
+        return
+
+    await ws.accept()
+    await bridge.register_phone(device_id, ws)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            await bridge.handle_phone_frame(
+                device_id=device_id,
+                ws=ws,
+                raw_text=raw,
+                on_pc_command=lambda txt, src: router.handle(txt, source=src),
+            )
+    except WebSocketDisconnect:
+        await bridge.unregister_phone(device_id)
+    except Exception:
+        await bridge.unregister_phone(device_id)

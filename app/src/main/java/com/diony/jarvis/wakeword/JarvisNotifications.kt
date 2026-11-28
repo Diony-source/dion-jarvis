@@ -9,8 +9,15 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.diony.jarvis.R
+import com.diony.jarvis.bridge.OfflineMemoryQueue
+import com.diony.jarvis.bridge.PcBridgeClient
+import com.diony.jarvis.bridge.PcLinkState
+import com.diony.jarvis.config.SettingsStore
 import com.diony.jarvis.ui.JarvisOverlayActivity
 import com.diony.jarvis.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 object JarvisNotifications {
 
@@ -83,5 +90,29 @@ object JarvisNotifications {
             .setAutoCancel(true)
             .build()
         nm.notify(OVERLAY_NOTIF_ID, alert)
+    }
+
+    fun observePcBridge(
+        scope: CoroutineScope,
+        settingsStore: SettingsStore,
+        offlineQueue: OfflineMemoryQueue,
+        pcBridge: PcBridgeClient
+    ) {
+        scope.launch {
+            offlineQueue.pendingCount.collectLatest { count ->
+                JarvisHudBus.update { it.copy(offlineQueueCount = count) }
+            }
+        }
+        scope.launch {
+            pcBridge.linkState.collectLatest { link ->
+                val (connected, label) = when (link) {
+                    is PcLinkState.Connected -> true to "PC Bağlı (${link.host})"
+                    PcLinkState.Connecting -> false to "PC Bağlanıyor..."
+                    PcLinkState.Disconnected -> false to if (settingsStore.current().hasPcConfig()) "PC Çevrimdışı" else "PC Ayarlı Değil"
+                }
+                JarvisHudBus.update { it.copy(pcConnected = connected, pcHostLabel = label) }
+            }
+        }
+        pcBridge.configureAndConnect(settingsStore.current())
     }
 }

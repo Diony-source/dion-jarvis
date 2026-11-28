@@ -1,9 +1,13 @@
 {
   "user_name": "Arkadasim",
   "gemini_api_key": "BURAYA_GEMINI_API_KEY_YAZIN",
+  "pc_tailscale_host": "",
+  "pc_lan_host": "",
+  "pc_port": 8765,
+  "pair_token": "",
   "wake_word_threshold": 0.18,
   "announce_incoming_calls": true,
   "announce_whatsapp_sender": true,
   "listen_on_lock_screen": true,
-  "aciklama": "aistudio.google.com adresinden ucretsiz Gemini API anahtari alip gemini_api_key alanina yapistirin, ardindan Jarvis uygulamasindan Dosyadan Ice Aktar deyin."
+  "aciklama": "aistudio.google.com adresinden ucretsiz Gemini API anahtari alip yapistirin; PC baglantisi icin PC panelinden Telefon Dosyasi Indir butonunu kullanabilirsiniz."
 }

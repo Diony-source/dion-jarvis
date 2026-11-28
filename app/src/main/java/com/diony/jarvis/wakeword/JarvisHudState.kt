@@ -28,7 +28,10 @@ data class JarvisHudState(
     val lastJarvisReply: String = "Hazır. 'Hey Jarvis' diyebilir veya alttan komut test edebilirsin.",
     val pendingDraft: PendingWhatsappDraft? = null,
     val history: List<CommandLogItem> = emptyList(),
-    val statusError: String? = null
+    val statusError: String? = null,
+    val pcConnected: Boolean = false,
+    val pcHostLabel: String = "PC Köprüsü: Ayarlı değil",
+    val offlineQueueCount: Int = 0
 )
 
 object JarvisHudBus {

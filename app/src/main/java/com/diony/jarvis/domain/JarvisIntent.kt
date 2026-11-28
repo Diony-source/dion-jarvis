@@ -18,5 +18,9 @@ sealed class JarvisIntent {
     data class QueryStatus(val askTime: Boolean, val askBattery: Boolean) : JarvisIntent()
     data class AdjustVolume(val direction: Int, val maxOut: Boolean = false) : JarvisIntent()
     data class OpenAppOrMap(val query: String, val isNavigation: Boolean) : JarvisIntent()
+    data class SaveNote(val content: String) : JarvisIntent()
+    data class SaveTask(val title: String) : JarvisIntent()
+    data class ReadMemory(val query: String) : JarvisIntent()
+    data class ForwardToPc(val command: String) : JarvisIntent()
     data class GeneralQuestion(val prompt: String) : JarvisIntent()
 }

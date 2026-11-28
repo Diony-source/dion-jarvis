@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore local Python virtualenv and gitignored runtime config/db directory"
+paths = [
+  '''pc-core/\.venv/.*''',
+  '''pc-core/data/.*''',
+]

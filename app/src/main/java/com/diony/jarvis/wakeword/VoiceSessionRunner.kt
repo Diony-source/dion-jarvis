@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.util.Log
+import com.diony.jarvis.bridge.PcBridgeClient
 import com.diony.jarvis.config.SettingsStore
 import com.diony.jarvis.domain.AndroidJarvisGateway
 import com.diony.jarvis.domain.ConversationCoordinator
@@ -17,11 +18,12 @@ import kotlinx.coroutines.launch
 class VoiceSessionRunner(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val settingsStore: SettingsStore
+    private val settingsStore: SettingsStore,
+    pcBridge: PcBridgeClient
 ) {
     private val ttsSpeaker = TtsSpeaker(context)
     private val speechController = SpeechSessionController(context)
-    private val coordinator = ConversationCoordinator(AndroidJarvisGateway(context, scope))
+    private val coordinator = ConversationCoordinator(AndroidJarvisGateway(context, scope, pcBridge))
 
     suspend fun runVoiceInteraction(openOverlay: Boolean) {
         if (openOverlay) JarvisNotifications.launchOverlayIfPermitted(context)
@@ -65,6 +67,13 @@ class VoiceSessionRunner(
             JarvisHudBus.update { it.copy(voicePhase = JarvisVoicePhase.SPEAKING) }
             ttsSpeaker.speakAndWait(turn.spokenResponse)
         }
+    }
+
+    suspend fun executeRemoteUtterance(text: String): String {
+        val turn = coordinator.handleUserUtterance(text, settingsStore.current())
+        JarvisHudBus.appendHistory("[PC] $text", turn.spokenResponse)
+        JarvisHudBus.update { it.copy(pendingDraft = turn.pendingDraft) }
+        return turn.spokenResponse
     }
 
     suspend fun resolveDraftAction(confirm: Boolean) {

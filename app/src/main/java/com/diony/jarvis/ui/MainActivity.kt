@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         val parsed = ConfigFileManager.parseJson(content, settings)
                         if (parsed.settings != null) {
                             settingsStore.update { parsed.settings }
+                            JarvisListenService.reconnectPc(this)
                             importStatus = parsed.errorMessage ?: "Kurulum dosyası başarıyla yüklendi."
                         } else {
                             importStatus = parsed.errorMessage
@@ -186,6 +187,17 @@ class MainActivity : ComponentActivity() {
                                             listenOnLockScreen = lock
                                         )
                                     }
+                                },
+                                onSavePcLink = { ts, lan, port, token ->
+                                    settingsStore.update {
+                                        it.copy(
+                                            pcTailscaleHost = ts,
+                                            pcLanHost = lan,
+                                            pcPort = port,
+                                            pcPairToken = token
+                                        )
+                                    }
+                                    JarvisListenService.reconnectPc(this@MainActivity)
                                 },
                                 onImportJsonFile = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                 onExportTemplateFile = { exportLauncher.launch("jarvis-kurulum-ornegi.json") }

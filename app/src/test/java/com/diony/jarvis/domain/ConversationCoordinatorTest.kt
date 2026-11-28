@@ -29,6 +29,9 @@ class ConversationCoordinatorTest {
         override fun queryStatus(askTime: Boolean, askBattery: Boolean) = "Saat 17:30"
         override fun adjustVolume(direction: Int, maxOut: Boolean) = "Vol"
         override fun openAppOrMap(query: String, isNavigation: Boolean) = "Open $query"
+        override fun saveNoteToPc(content: String) = true
+        override fun saveTaskToPc(title: String) = true
+        override suspend fun forwardToPc(command: String) = "PC:$command"
         override suspend fun askGemini(apiKey: String, userName: String, prompt: String) = "Gemini: $prompt"
     }
 
@@ -87,5 +90,18 @@ class ConversationCoordinatorTest {
         coordinator.startIncomingCallPrompt("Bilinmeyen")
         val rej = coordinator.handleUserUtterance("hayır", settings)
         assertEquals("Rejected", rej.spokenResponse)
+    }
+
+    @Test
+    fun syncsNoteAndForwardsPcCommand() = runTest {
+        val gateway = FakeGateway()
+        val coordinator = ConversationCoordinator(gateway)
+        val settings = JarvisSettings(userName = "Dion")
+
+        val noteRes = coordinator.handleUserUtterance("Not al toplantı saat 3", settings)
+        assertTrue(noteRes.spokenResponse.contains("PC hafızasına"))
+
+        val pcRes = coordinator.handleUserUtterance("bilgisayarda spotify aç", settings)
+        assertEquals("PC:bilgisayarda spotify aç", pcRes.spokenResponse)
     }
 }

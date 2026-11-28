@@ -13,6 +13,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.diony.jarvis.JarvisApp
+import com.diony.jarvis.bridge.OfflineMemoryQueue
+import com.diony.jarvis.bridge.PcBridgeClient
 import com.diony.jarvis.telephony.IncomingCallAnnouncer
 import com.diony.jarvis.telephony.IncomingCallStore
 import com.rementia.openwakeword.lib.WakeWordEngine
@@ -27,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 class JarvisListenService : LifecycleService() {
 
     private val sessionMutex = Mutex()
+    private lateinit var pcBridge: PcBridgeClient
     private lateinit var sessionRunner: VoiceSessionRunner
     private var wakeEngine: WakeWordEngine? = null
     private var wakeCollectJob: Job? = null
@@ -39,14 +42,22 @@ class JarvisListenService : LifecycleService() {
         super.onCreate()
         JarvisNotifications.createChannels(this)
         val settingsStore = (application as JarvisApp).settingsStore
-        sessionRunner = VoiceSessionRunner(this, lifecycleScope, settingsStore)
+        val offlineQueue = OfflineMemoryQueue(this)
+        pcBridge = PcBridgeClient(offlineQueue, lifecycleScope) { utterance ->
+            sessionRunner.executeRemoteUtterance(utterance)
+        }
+        sessionRunner = VoiceSessionRunner(this, lifecycleScope, settingsStore, pcBridge)
         callAnnouncer = IncomingCallAnnouncer(this, lifecycleScope) { state ->
             handleCallStateChange(state)
         }.also { it.register() }
+        JarvisNotifications.observePcBridge(lifecycleScope, settingsStore, offlineQueue, pcBridge)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        val settings = (application as JarvisApp).settingsStore.current()
+        pcBridge.configureAndConnect(settings)
+
         when (intent?.action) {
             ACTION_STOP -> {
                 (application as JarvisApp).settingsStore.setServiceEnabled(false)
@@ -69,6 +80,11 @@ class JarvisListenService : LifecycleService() {
             }
             ACTION_CANCEL_DRAFT -> {
                 launchLockedTurn { sessionRunner.resolveDraftAction(confirm = false) }
+                return if (JarvisHudBus.state.value.serviceRunning) START_STICKY else START_NOT_STICKY
+            }
+            ACTION_RECONNECT_PC -> {
+                pcBridge.disconnect()
+                pcBridge.configureAndConnect(settings)
                 return if (JarvisHudBus.state.value.serviceRunning) START_STICKY else START_NOT_STICKY
             }
         }
@@ -188,9 +204,7 @@ class JarvisListenService : LifecycleService() {
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DionJarvis::WakeWordLock")?.apply {
-            acquire(12 * 60 * 60 * 1000L)
-        }
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DionJarvis::WakeWordLock")?.apply { acquire(12 * 60 * 60 * 1000L) }
     }
 
     private fun stopSelfSafely() {
@@ -205,6 +219,7 @@ class JarvisListenService : LifecycleService() {
 
     override fun onDestroy() {
         callAnnouncer?.unregister()
+        pcBridge.disconnect()
         wakeCollectJob?.cancel()
         wakeEngine?.release()
         sessionRunner.release()
@@ -221,6 +236,7 @@ class JarvisListenService : LifecycleService() {
         const val ACTION_SIMULATE_TEXT = "com.diony.jarvis.ACTION_SIMULATE_TEXT"
         const val ACTION_CONFIRM_DRAFT = "com.diony.jarvis.ACTION_CONFIRM_DRAFT"
         const val ACTION_CANCEL_DRAFT = "com.diony.jarvis.ACTION_CANCEL_DRAFT"
+        const val ACTION_RECONNECT_PC = "com.diony.jarvis.ACTION_RECONNECT_PC"
         const val EXTRA_TEXT = "extra_text"
 
         fun startGuard(context: Context) = ContextCompat.startForegroundService(context, Intent(context, JarvisListenService::class.java).setAction(ACTION_START))
@@ -229,5 +245,6 @@ class JarvisListenService : LifecycleService() {
         fun simulateCommand(context: Context, text: String) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_SIMULATE_TEXT).putExtra(EXTRA_TEXT, text)) }
         fun confirmDraft(context: Context) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_CONFIRM_DRAFT)) }
         fun cancelDraft(context: Context) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_CANCEL_DRAFT)) }
+        fun reconnectPc(context: Context) { context.startService(Intent(context, JarvisListenService::class.java).setAction(ACTION_RECONNECT_PC)) }
     }
 }

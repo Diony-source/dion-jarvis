@@ -61,5 +61,8 @@ class TurkishIntentParserTest {
         assertEquals(JarvisIntent.SetAlarm(8, 30), TurkishIntentParser.parse("sabah 8 buçuğa alarm kur"))
         assertEquals(JarvisIntent.SetTimer(600), TurkishIntentParser.parse("10 dakika zamanlayıcı başlat"))
         assertEquals(JarvisIntent.QueryStatus(askTime = true, askBattery = true), TurkishIntentParser.parse("saat ve şarj kaç"))
+        assertEquals(JarvisIntent.SaveNote("yarın ara"), TurkishIntentParser.parse("Not al yarın ara"))
+        assertEquals(JarvisIntent.SaveTask("Fatura öde"), TurkishIntentParser.parse("Görev ekle Fatura öde"))
+        assertEquals(JarvisIntent.ForwardToPc("bilgisayarda spotify aç"), TurkishIntentParser.parse("bilgisayarda spotify aç"))
     }
 }
