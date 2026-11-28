@@ -25,6 +25,34 @@ async function refreshState() {
   renderHistory(data.history || []);
   renderNotes(data.notes || []);
   renderTasks(data.tasks || []);
+  await refreshAudioDevices();
+}
+
+async function refreshAudioDevices() {
+  const res = await fetch('/api/audio/devices');
+  if (!res.ok) return;
+  const audio = await res.json();
+  const micSel = qs('micSelect');
+  const spkSel = qs('speakerSelect');
+  if (!micSel || !spkSel) return;
+
+  micSel.innerHTML = '<option value="">Otomatik (Canlı Mikrofon)</option>';
+  (audio.inputs || []).forEach((d) => {
+    const opt = document.createElement('option');
+    opt.value = String(d.index);
+    opt.textContent = `[${d.index}] ${d.name}`;
+    if (audio.selected_input === d.index) opt.selected = true;
+    micSel.appendChild(opt);
+  });
+
+  spkSel.innerHTML = '<option value="">Varsayılan Çıkış</option>';
+  (audio.outputs || []).forEach((d) => {
+    const opt = document.createElement('option');
+    opt.value = String(d.index);
+    opt.textContent = `[${d.index}] ${d.name}`;
+    if (audio.selected_output === d.index) opt.selected = true;
+    spkSel.appendChild(opt);
+  });
 }
 
 function renderPending(pending) {
@@ -165,6 +193,28 @@ qs('listenNowBtn').addEventListener('click', async () => {
   await fetch('/api/voice/listen', { method: 'POST' });
   await refreshState();
 });
+
+qs('testAudioBtn')?.addEventListener('click', async () => {
+  await fetch('/api/audio/test', { method: 'POST' });
+  qs('settingsFeedback').textContent = 'Ses testi gönderildi.';
+});
+
+const saveAudioSelection = async () => {
+  const inVal = qs('micSelect')?.value;
+  const outVal = qs('speakerSelect')?.value;
+  await fetch('/api/audio/select', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      input_device: inVal ? Number(inVal) : null,
+      output_device: outVal ? Number(outVal) : null,
+    }),
+  });
+  qs('settingsFeedback').textContent = 'Ses cihazı güncellendi.';
+};
+
+qs('micSelect')?.addEventListener('change', saveAudioSelection);
+qs('speakerSelect')?.addEventListener('change', saveAudioSelection);
 
 function connectHudWs() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';

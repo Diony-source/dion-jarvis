@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dion Jarvis • PC Komuta Merkezi</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -80,8 +81,15 @@
           <div class="btn-row">
             <button id="saveSettingsBtn" class="btn primary">Kaydet</button>
             <button id="testGeminiBtn" class="btn secondary">Gemini Test Et</button>
+            <button id="testAudioBtn" class="btn secondary">Sesi Test Et</button>
             <a href="/api/export-phone-config" class="btn secondary">Telefon Dosyası İndir</a>
           </div>
+          <label>Mikrofon Cihazı
+            <select id="micSelect" style="width:100%;margin-top:5px;background:#0a0e14;color:#f1f5f9;border:1px solid #243244;border-radius:10px;padding:8px;"></select>
+          </label>
+          <label>Hoparlör / Kulaklık
+            <select id="speakerSelect" style="width:100%;margin-top:5px;background:#0a0e14;color:#f1f5f9;border:1px solid #243244;border-radius:10px;padding:8px;"></select>
+          </label>
           <p id="settingsFeedback" class="feedback"></p>
           <div class="pair-meta" id="pairMeta"></div>
         </div>

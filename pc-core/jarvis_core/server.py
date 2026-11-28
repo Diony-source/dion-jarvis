@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from jarvis_core.audio_routes import create_audio_router
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
@@ -32,22 +32,33 @@ gemini = GeminiService(memory_db)
 bridge = BridgeHub(memory_db)
 router = TurkishRouter(config_store, memory_db, executor, gemini, bridge)
 
+ui_event_hook = None
 
-async def _handle_voice_text(text: str) -> str:
-    res = await router.handle(text, source="pc-voice")
+
+async def _handle_routed_voice(cmd: str, source: str) -> dict[str, Any]:
+    res = await router.handle(cmd, source=source)
     await bridge.broadcast_hud({"type": "memory_updated"})
-    return str(res["reply"])
+    return res
+
+
+def _dispatch_ui_event(payload: dict[str, Any]) -> None:
+    if ui_event_hook is not None:
+        ui_event_hook(payload)
 
 
 voice_engine = PcVoiceEngine(
     assets_dir=ASSETS_DIR,
-    on_command=_handle_voice_text,
-    get_threshold=lambda: config_store.config.wake_word_threshold,
+    config_store=config_store,
+    memory_db=memory_db,
+    gemini=gemini,
+    on_route_command=_handle_routed_voice,
+    on_ui_event=_dispatch_ui_event,
 )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    voice_engine.bind_loop(asyncio.get_running_loop())
     if config_store.config.pc_voice_enabled:
         voice_engine.start(asyncio.get_running_loop())
     yield
@@ -55,8 +66,9 @@ async def lifespan(_: FastAPI):
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.10.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.11.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+app.include_router(create_audio_router(config_store, voice_engine))
 
 
 class CommandBody(BaseModel):
@@ -69,6 +81,7 @@ class SettingsBody(BaseModel):
     gemini_api_key: str | None = None
     wake_word_threshold: float | None = None
     pc_voice_enabled: bool | None = None
+    screen_vision_enabled: bool | None = None
 
 
 class TestGeminiBody(BaseModel):
@@ -95,6 +108,7 @@ async def get_state() -> dict[str, Any]:
         "voice_running": voice_engine.running,
         "voice_status": voice_engine.status,
         "wake_word_threshold": config_store.config.wake_word_threshold,
+        "screen_vision_enabled": config_store.config.screen_vision_enabled,
         "pending_action": router._pending_dict(),
         "notes": memory_db.list_notes(limit=20),
         "tasks": memory_db.list_tasks(include_done=True, limit=25),
@@ -139,6 +153,7 @@ async def update_settings(body: SettingsBody) -> dict[str, Any]:
         gemini_api_key=body.gemini_api_key,
         wake_word_threshold=body.wake_word_threshold,
         pc_voice_enabled=body.pc_voice_enabled,
+        screen_vision_enabled=body.screen_vision_enabled,
     )
     return {"ok": True, "user_name": cfg.user_name, "masked_api_key": config_store.masked_key()}
 
@@ -151,9 +166,8 @@ async def test_gemini(body: TestGeminiBody) -> dict[str, Any]:
 
 @app.get("/api/export-phone-config")
 async def export_phone_config() -> JSONResponse:
-    payload = config_store.export_phone_config()
     return JSONResponse(
-        content=payload,
+        content=config_store.export_phone_config(),
         headers={"Content-Disposition": 'attachment; filename="jarvis-config.json"'},
     )
 
@@ -171,7 +185,7 @@ async def toggle_voice() -> dict[str, Any]:
 
 @app.post("/api/voice/listen")
 async def listen_now() -> dict[str, Any]:
-    voice_engine._loop = asyncio.get_running_loop()
+    voice_engine.bind_loop(asyncio.get_running_loop())
     voice_engine.listen_once_async()
     return {"ok": True}
 
@@ -193,13 +207,10 @@ async def device_ws(
     authorization: str | None = Header(default=None),
     device_id: str = "android-phone",
 ) -> None:
-    token = (authorization or "").replace("Bearer ", "").strip()
-    if not token:
-        token = ws.query_params.get("token", "")
+    token = (authorization or "").replace("Bearer ", "").strip() or ws.query_params.get("token", "")
     if not bridge.verify_token(token, config_store.config.pair_token):
         await ws.close(code=4401)
         return
-
     await ws.accept()
     await bridge.register_phone(device_id, ws)
     try:
@@ -211,7 +222,5 @@ async def device_ws(
                 raw_text=raw,
                 on_pc_command=lambda txt, src: router.handle(txt, source=src),
             )
-    except WebSocketDisconnect:
-        await bridge.unregister_phone(device_id)
-    except Exception:
+    except (WebSocketDisconnect, Exception):
         await bridge.unregister_phone(device_id)

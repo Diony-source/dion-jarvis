@@ -19,6 +19,10 @@ class PcConfig:
     pair_token: str = ""
     wake_word_threshold: float = 0.18
     pc_voice_enabled: bool = False
+    input_device: int | None = None
+    output_device: int | None = None
+    orb_size: str = "normal"
+    screen_vision_enabled: bool = True
 
 
 class ConfigStore:
@@ -41,13 +45,17 @@ class ConfigStore:
                     pair_token=str(raw.get("pair_token", "")).strip(),
                     wake_word_threshold=float(raw.get("wake_word_threshold", 0.18)),
                     pc_voice_enabled=bool(raw.get("pc_voice_enabled", False)),
+                    input_device=raw.get("input_device"),
+                    output_device=raw.get("output_device"),
+                    orb_size=str(raw.get("orb_size", "normal")) if raw.get("orb_size") in ("normal", "small", "mini") else "normal",
+                    screen_vision_enabled=bool(raw.get("screen_vision_enabled", True)),
                 )
                 if not cfg.pair_token:
                     cfg.pair_token = secrets.token_hex(32)
                     self._save(cfg)
                 return cfg
-            except (OSError, ValueError, TypeError):
-                pass
+            except (OSError, ValueError, TypeError) as exc:
+                print(f"Config reload warning: {exc}")
         cfg = PcConfig(pair_token=secrets.token_hex(32))
         self._save(cfg)
         return cfg
@@ -61,11 +69,13 @@ class ConfigStore:
     def update(self, **kwargs: Any) -> PcConfig:
         data = asdict(self.config)
         for key, value in kwargs.items():
-            if key in data and value is not None:
+            if key in data and (value is not None or key in ("input_device", "output_device")):
                 data[key] = value
         data["user_name"] = str(data["user_name"]).strip() or "Dion"
         data["gemini_api_key"] = str(data["gemini_api_key"]).strip()
         data["wake_word_threshold"] = max(0.05, min(0.70, float(data["wake_word_threshold"])))
+        if data["orb_size"] not in ("normal", "small", "mini"):
+            data["orb_size"] = "normal"
         if not str(data["pair_token"]).strip():
             data["pair_token"] = secrets.token_hex(32)
         self.config = PcConfig(**data)
@@ -93,19 +103,9 @@ class ConfigStore:
 
     @staticmethod
     def detect_tailscale_ip() -> str:
-        candidates = [
-            "tailscale",
-            r"C:\Program Files\Tailscale\tailscale.exe",
-        ]
-        for binary in candidates:
+        for binary in ("tailscale", r"C:\Program Files\Tailscale\tailscale.exe"):
             try:
-                proc = subprocess.run(
-                    [binary, "ip", "-4"],
-                    capture_output=True,
-                    text=True,
-                    timeout=2,
-                    check=False,
-                )
+                proc = subprocess.run([binary, "ip", "-4"], capture_output=True, text=True, timeout=2, check=False)
                 if proc.returncode == 0 and proc.stdout.strip():
                     return proc.stdout.strip().splitlines()[0].strip()
             except (OSError, subprocess.SubprocessError):

@@ -13,8 +13,8 @@ import java.util.concurrent.TimeUnit
 class GeminiClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
     sealed class ApiResult {
@@ -30,7 +30,7 @@ class GeminiClient {
         val systemText = "Sen $userName adlı kullanıcının araç içi ve günlük Türkçe sesli asistanı Jarvis'sin. " +
             "Yanıtların kısa, doğal Türkçe, sesli okunmaya uygun, markdown ve emoji içermeyen en fazla 2 cümle olsun."
 
-        val models = listOf("gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash")
+        val models = listOf("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash")
         var lastError = "Bağlantı kurulamadı."
 
         for (model in models) {
