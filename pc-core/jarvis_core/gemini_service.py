@@ -11,7 +11,7 @@ class GeminiService:
     """Calls Gemini Flash REST API using the user's own free API key."""
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-    DEFAULT_MODELS = ("gemini-3.8-flash", "gemini-flash-latest")
+    DEFAULT_MODELS = ("gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash")
 
     def __init__(self, memory_db: MemoryDb) -> None:
         self.memory_db = memory_db
@@ -56,7 +56,7 @@ class GeminiService:
                 if ok:
                     return True, text
                 last_error = text
-                if not any(code in text for code in ("404", "429", "503")):
+                if not any(code in text for code in ("404", "429", "503", "Timeout", "timeout")):
                     return False, last_error
 
             for discovered in await self._discover_flash_models(client, key):

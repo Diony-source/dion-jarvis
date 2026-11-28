@@ -30,7 +30,7 @@ class GeminiClient {
         val systemText = "Sen $userName adlı kullanıcının araç içi ve günlük Türkçe sesli asistanı Jarvis'sin. " +
             "Yanıtların kısa, doğal Türkçe, sesli okunmaya uygun, markdown ve emoji içermeyen en fazla 2 cümle olsun."
 
-        val models = listOf("gemini-3.8-flash", "gemini-flash-latest")
+        val models = listOf("gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash")
         var lastError = "Bağlantı kurulamadı."
 
         for (model in models) {
@@ -38,7 +38,7 @@ class GeminiClient {
             if (res is ApiResult.Success) return@withContext res
             if (res is ApiResult.Error) {
                 lastError = res.message
-                val retryable = listOf("404", "429", "503").any { res.message.contains(it) }
+                val retryable = listOf("404", "429", "503", "Timeout", "SocketTimeout").any { res.message.contains(it) }
                 if (!retryable) return@withContext res
             }
         }
