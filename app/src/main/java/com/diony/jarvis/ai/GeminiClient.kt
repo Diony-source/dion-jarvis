@@ -30,7 +30,7 @@ class GeminiClient {
         val systemText = "Sen $userName adlı kullanıcının araç içi ve günlük Türkçe sesli asistanı Jarvis'sin. " +
             "Yanıtların kısa, doğal Türkçe, sesli okunmaya uygun, markdown ve emoji içermeyen en fazla 2 cümle olsun."
 
-        val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val models = listOf("gemini-3.8-flash", "gemini-flash-latest")
         var lastError = "Bağlantı kurulamadı."
 
         for (model in models) {
@@ -38,8 +38,15 @@ class GeminiClient {
             if (res is ApiResult.Success) return@withContext res
             if (res is ApiResult.Error) {
                 lastError = res.message
-                if (!res.message.contains("404")) break
+                if (!res.message.contains("404")) return@withContext res
             }
+        }
+
+        val discovered = discoverFlashModel(key)
+        if (discovered != null && discovered !in models) {
+            val fallbackRes = callModel(discovered, key, systemText, prompt)
+            if (fallbackRes is ApiResult.Success) return@withContext fallbackRes
+            if (fallbackRes is ApiResult.Error) lastError = fallbackRes.message
         }
         ApiResult.Error(lastError)
     }
@@ -48,7 +55,7 @@ class GeminiClient {
         ask(apiKey, "Kullanıcı", "Sadece 'Bağlantı başarılı, Jarvis hazır.' yaz.")
 
     private fun callModel(model: String, key: String, systemPrompt: String, userPrompt: String): ApiResult {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key"
+        val url = "$BASE_URL/models/$model:generateContent"
         val bodyJson = JSONObject().apply {
             put(
                 "systemInstruction",
@@ -64,11 +71,12 @@ class GeminiClient {
                 "generationConfig",
                 JSONObject()
                     .put("temperature", 0.4)
-                    .put("maxOutputTokens", 180)
+                    .put("maxOutputTokens", 1024)
             )
         }
         val request = Request.Builder()
             .url(url)
+            .addHeader("x-goog-api-key", key)
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
@@ -76,8 +84,7 @@ class GeminiClient {
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val msg = parseApiError(rawBody, response.code)
-                    return ApiResult.Error(msg)
+                    return ApiResult.Error(parseApiError(rawBody, response.code))
                 }
                 val parsed = extractText(rawBody)
                 if (parsed.isNotBlank()) ApiResult.Success(parsed)
@@ -88,6 +95,31 @@ class GeminiClient {
         }
     }
 
+    private fun discoverFlashModel(key: String): String? {
+        val request = Request.Builder()
+            .url("$BASE_URL/models")
+            .addHeader("x-goog-api-key", key)
+            .get()
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val arr = JSONObject(response.body?.string().orEmpty()).optJSONArray("models") ?: return null
+                for (i in 0 until arr.length()) {
+                    val m = arr.getJSONObject(i)
+                    val name = m.optString("name", "").removePrefix("models/")
+                    val methods = m.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                    if (name.contains("flash", ignoreCase = true) && methods.contains("generateContent")) {
+                        return name
+                    }
+                }
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun extractText(rawJson: String): String {
         val root = JSONObject(rawJson)
         val candidates = root.optJSONArray("candidates") ?: return ""
@@ -95,7 +127,10 @@ class GeminiClient {
         val parts = candidates.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts") ?: return ""
         val sb = StringBuilder()
         for (i in 0 until parts.length()) {
-            sb.append(parts.getJSONObject(i).optString("text", ""))
+            val part = parts.getJSONObject(i)
+            if (!part.optBoolean("thought", false)) {
+                sb.append(part.optString("text", ""))
+            }
         }
         return sb.toString().replace("*", "").replace("#", "").trim()
     }
@@ -107,5 +142,9 @@ class GeminiClient {
         } catch (_: Exception) {
             "HTTP $code: API isteği reddedildi."
         }
+    }
+
+    companion object {
+        private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
     }
 }
