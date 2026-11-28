@@ -56,11 +56,12 @@ class GeminiService:
                 if ok:
                     return True, text
                 last_error = text
-                if "404" not in text:
+                if not any(code in text for code in ("404", "429", "503")):
                     return False, last_error
 
-            discovered = await self._discover_flash_model(client, key)
-            if discovered and discovered not in self.DEFAULT_MODELS:
+            for discovered in await self._discover_flash_models(client, key):
+                if discovered in self.DEFAULT_MODELS:
+                    continue
                 ok, text = await self._call_model(client, discovered, key, system_prompt, prompt)
                 if ok:
                     return True, text
@@ -94,20 +95,21 @@ class GeminiService:
             return False, f"Ağ hatası: {type(exc).__name__}"
 
     @classmethod
-    async def _discover_flash_model(cls, client: httpx.AsyncClient, key: str) -> str | None:
+    async def _discover_flash_models(cls, client: httpx.AsyncClient, key: str) -> list[str]:
         try:
             resp = await client.get(f"{cls.BASE_URL}/models", headers={"x-goog-api-key": key})
             if resp.status_code >= 400:
-                return None
+                return []
             models = resp.json().get("models", [])
+            found: list[str] = []
             for m in models:
                 name = str(m.get("name", "")).removeprefix("models/")
                 methods = m.get("supportedGenerationMethods", [])
                 if "flash" in name.lower() and "generateContent" in methods:
-                    return name
-            return None
+                    found.append(name)
+            return found
         except httpx.HTTPError:
-            return None
+            return []
 
     @staticmethod
     def _extract_text(data: dict) -> str:

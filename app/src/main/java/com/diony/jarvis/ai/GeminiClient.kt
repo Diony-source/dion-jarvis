@@ -38,12 +38,13 @@ class GeminiClient {
             if (res is ApiResult.Success) return@withContext res
             if (res is ApiResult.Error) {
                 lastError = res.message
-                if (!res.message.contains("404")) return@withContext res
+                val retryable = listOf("404", "429", "503").any { res.message.contains(it) }
+                if (!retryable) return@withContext res
             }
         }
 
-        val discovered = discoverFlashModel(key)
-        if (discovered != null && discovered !in models) {
+        for (discovered in discoverFlashModels(key)) {
+            if (discovered in models) continue
             val fallbackRes = callModel(discovered, key, systemText, prompt)
             if (fallbackRes is ApiResult.Success) return@withContext fallbackRes
             if (fallbackRes is ApiResult.Error) lastError = fallbackRes.message
@@ -95,7 +96,7 @@ class GeminiClient {
         }
     }
 
-    private fun discoverFlashModel(key: String): String? {
+    private fun discoverFlashModels(key: String): List<String> {
         val request = Request.Builder()
             .url("$BASE_URL/models")
             .addHeader("x-goog-api-key", key)
@@ -103,20 +104,21 @@ class GeminiClient {
             .build()
         return try {
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val arr = JSONObject(response.body?.string().orEmpty()).optJSONArray("models") ?: return null
-                for (i in 0 until arr.length()) {
-                    val m = arr.getJSONObject(i)
-                    val name = m.optString("name", "").removePrefix("models/")
-                    val methods = m.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
-                    if (name.contains("flash", ignoreCase = true) && methods.contains("generateContent")) {
-                        return name
+                if (!response.isSuccessful) return emptyList()
+                val arr = JSONObject(response.body?.string().orEmpty()).optJSONArray("models") ?: return emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val m = arr.getJSONObject(i)
+                        val name = m.optString("name", "").removePrefix("models/")
+                        val methods = m.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                        if (name.contains("flash", ignoreCase = true) && methods.contains("generateContent")) {
+                            add(name)
+                        }
                     }
                 }
-                null
             }
         } catch (_: Exception) {
-            null
+            emptyList()
         }
     }
 
