@@ -14,5 +14,7 @@ PyQt6>=6.7.0
 mss>=9.0.0
 Pillow>=10.4.0
 faster-whisper>=1.1.0
+nvidia-cublas-cu12>=12.4
+nvidia-cudnn-cu12>=9.0
 uiautomation>=2.0.20
 winsdk>=1.0.0b10

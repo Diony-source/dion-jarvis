@@ -1,4 +1,4 @@
-"""PC Core configuration, hardware Jarvis ID, Pairing PIN, local AI settings & Tailscale/LAN IP detection."""
+"""PC Core configuration, hardware Jarvis ID, Pairing PIN, local AI + optional free Groq settings."""
 
 from __future__ import annotations
 
@@ -17,13 +17,21 @@ def _new_pin() -> str:
     return f"{secrets.randbelow(900000) + 100000}"
 
 
+def _mask_secret(val: str) -> str:
+    key = val.strip()
+    if not key:
+        return "Ayarlı değil"
+    return "••••" if len(key) <= 8 else f"{key[:4]}••••{key[-4:]}"
+
+
 @dataclass
 class PcConfig:
     user_name: str = "Dion"
     gemini_api_key: str = ""
+    groq_api_key: str = ""
     ai_provider: str = "auto"
     ollama_model: str = "qwen3-vl:8b-instruct"
-    stt_model: str = "small"
+    stt_model: str = "large-v3-turbo"
     port: int = 8765
     pair_token: str = ""
     device_salt: str = ""
@@ -64,14 +72,17 @@ class ConfigStore:
                     provider = "auto"
                 raw_ollama = str(raw.get("ollama_model", "qwen3-vl:8b-instruct")).strip() or "qwen3-vl:8b-instruct"
                 if raw_ollama == "qwen3-vl:8b":
-                    raw_ollama = "qwen3-vl:8b-instruct"
-                    dirty = True
+                    raw_ollama, dirty = "qwen3-vl:8b-instruct", True
+                raw_stt = str(raw.get("stt_model", "large-v3-turbo")).strip() or "large-v3-turbo"
+                if raw_stt == "small":
+                    raw_stt, dirty = "large-v3-turbo", True
                 cfg = PcConfig(
                     user_name=str(raw.get("user_name", "Dion")).strip() or "Dion",
                     gemini_api_key=str(raw.get("gemini_api_key", "")).strip(),
+                    groq_api_key=str(raw.get("groq_api_key", "")).strip(),
                     ai_provider=provider,
                     ollama_model=raw_ollama,
-                    stt_model=str(raw.get("stt_model", "small")).strip() or "small",
+                    stt_model=raw_stt,
                     port=int(raw.get("port", 8765)),
                     pair_token=tok,
                     device_salt=salt,
@@ -115,10 +126,11 @@ class ConfigStore:
                 data[key] = value
         data["user_name"] = str(data["user_name"]).strip() or "Dion"
         data["gemini_api_key"] = str(data["gemini_api_key"]).strip()
+        data["groq_api_key"] = str(data.get("groq_api_key", "")).strip()
         if str(data.get("ai_provider", "auto")).strip().lower() not in ("auto", "local", "gemini"):
             data["ai_provider"] = "auto"
         data["ollama_model"] = str(data.get("ollama_model") or "qwen3-vl:8b-instruct").strip() or "qwen3-vl:8b-instruct"
-        data["stt_model"] = str(data.get("stt_model") or "small").strip() or "small"
+        data["stt_model"] = str(data.get("stt_model") or "large-v3-turbo").strip() or "large-v3-turbo"
         data["wake_word_threshold"] = max(0.05, min(0.70, float(data["wake_word_threshold"])))
         data["speech_pause_seconds"] = max(1.5, min(6.0, float(data.get("speech_pause_seconds", 3.4))))
         if data.get("wake_mode") not in ("jarvis", "hey_jarvis", "both"):
@@ -138,12 +150,10 @@ class ConfigStore:
         return self.config
 
     def masked_key(self) -> str:
-        key = self.config.gemini_api_key
-        if not key:
-            return "Ayarlı değil"
-        if len(key) <= 8:
-            return "••••"
-        return f"{key[:4]}••••{key[-4:]}"
+        return _mask_secret(self.config.gemini_api_key)
+
+    def masked_groq_key(self) -> str:
+        return _mask_secret(self.config.groq_api_key)
 
     @staticmethod
     def detect_lan_ip() -> str:

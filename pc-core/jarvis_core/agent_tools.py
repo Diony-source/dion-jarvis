@@ -1,4 +1,4 @@
-"""Universal ReAct step dispatcher & before/after state-diff verification."""
+"""Universal ReAct step dispatcher, hover/tooltip probe, watcher tool & state-diff verification."""
 
 from __future__ import annotations
 
@@ -14,17 +14,18 @@ from jarvis_core.screen_actor import get_active_window_title, perform_screen_act
 from jarvis_core.screen_vision import MonitorRect, capture_crop_zoom
 from jarvis_core.spotify_skill import execute_spotify_command
 from jarvis_core.truth_guard import verify_text_truth
-from jarvis_core.ui_inspector import inspect_window_elements
+from jarvis_core.ui_inspector import get_monitor_index_for_point, inspect_hovered_tooltip, inspect_window_elements
+from jarvis_core.watcher_service import watcher_service
 from jarvis_core.win_automation import focus_window, paste_text, press_hotkey
 
 
 def capture_state_signature() -> dict[str, Any]:
     title = get_active_window_title()
-    els = inspect_window_elements(max_items=20, time_budget=0.22)
+    els = inspect_window_elements(max_items=24, time_budget=0.25)
     sessions = get_active_media_sessions()
     return {
         "title": title,
-        "el_names": [f"{e['role']}:{e['name'][:28]}" for e in els[:15]],
+        "el_names": [f"{e['role']}:{e['name'][:26]}[{e.get('value', '')[:28]}]" for e in els[:18]],
         "media": format_media_sessions_summary(sessions),
     }
 
@@ -35,11 +36,11 @@ def format_state_diff(before: dict[str, Any], after: dict[str, Any]) -> tuple[bo
         changes.append(f"Pencere değişti -> '{after.get('title', '-')}'")
     added = [x for x in after.get("el_names", []) if x not in set(before.get("el_names", []))]
     if added:
-        changes.append("Yeni görünen öğeler: " + ", ".join(added[:6]))
+        changes.append("Yeni/güncellenen öğeler: " + ", ".join(added[:6]))
     if before.get("media") != after.get("media"):
         changes.append(f"Medya durumu -> {after.get('media', '-')}")
     if not changes:
-        return False, "Ekran/medya durumunda belirgin bir değişiklik algılanmadı."
+        return False, "Ekran/medya durumunda değişiklik algılanmadı."
     return True, " | ".join(changes)
 
 
@@ -71,6 +72,36 @@ async def execute_agent_step(
         if ok:
             out["point_px"] = (el["x"], el["y"])
         out["reobs"] = True
+        return out
+
+    if tool == "hover_inspect":
+        eid = int(step.get("id", 0) or 0)
+        el = elements_by_id.get(eid) if eid else None
+        if el:
+            px, py, mon_idx = int(el["x"]), int(el["y"]), int(el["monitor"])
+            rect = mon_map.get(mon_idx)
+            x_norm = ((px - rect.left) * 1000.0 / max(1, rect.width)) if rect else 500.0
+            y_norm = ((py - rect.top) * 1000.0 / max(1, rect.height)) if rect else 500.0
+        else:
+            mon_idx = int(step.get("monitor", 1) or 1)
+            rect = mon_map.get(mon_idx) or next(iter(mon_map.values()), None)
+            x_norm, y_norm = float(step.get("x_norm", 500)), float(step.get("y_norm", 500))
+            px, py = rect.map_normalized_point(x_norm, y_norm) if rect else (500, 400)
+            mon_idx = get_monitor_index_for_point(px, py)
+        tip = inspect_hovered_tooltip(px, py)
+        img, sub_rect = capture_crop_zoom(mon_idx, x_norm, y_norm, zoom=2.8)
+        if img and sub_rect:
+            out["zoom"] = (mon_idx, img, sub_rect)
+        out["msg"], out["point_px"], out["reobs"] = f"İmleç incelemesi: {tip}", (px, py), True
+        return out
+
+    if tool == "watch_and_act":
+        cond = str(step.get("condition", "media_ended")).strip().lower()
+        wait_s = float(step.get("wait_seconds", 15.0) or 15.0)
+        then_step = step.get("then_args") if isinstance(step.get("then_args"), dict) else {}
+        then_payload = {"tool": str(step.get("then_tool", "scroll_screen")), **then_step}
+        out["msg"] = watcher_service.schedule_watch(cond, wait_s, then_payload)
+        out["ui_changed"] = True
         return out
 
     if tool == "click_screen":
@@ -113,11 +144,8 @@ async def execute_agent_step(
     if tool == "crop_zoom":
         mon_idx = int(step.get("monitor", 1) or 1)
         img, sub_rect = capture_crop_zoom(mon_idx, float(step.get("x_norm", 500)), float(step.get("y_norm", 500)))
-        if img and sub_rect:
-            out["zoom"] = (mon_idx, img, sub_rect)
-            out["msg"] = "Bölgeye yakınlaşıldı; güncellenmiş yakın görüntü üzerinden devam et."
-        else:
-            out["msg"] = "Yakınlaştırma yakalanamadı."
+        out["zoom"] = (mon_idx, img, sub_rect) if (img and sub_rect) else None
+        out["msg"] = "Bölgeye yakınlaşıldı." if out["zoom"] else "Yakınlaştırma yakalanamadı."
         out["reobs"] = True
         return out
 
@@ -137,8 +165,7 @@ async def execute_agent_step(
         return out
 
     if tool == "open_app_or_url":
-        out["msg"] = executor.open_app_or_url(str(step.get("target", "")))
-        out["reobs"], out["ui_changed"] = True, True
+        out["msg"], out["reobs"], out["ui_changed"] = executor.open_app_or_url(str(step.get("target", ""))), True, True
         return out
 
     if tool == "media_control":
@@ -150,24 +177,19 @@ async def execute_agent_step(
     if tool == "browser_action":
         sec, rate = step.get("seconds"), step.get("rate")
         ok, msg = await execute_browser_action(
-            str(step.get("action", "switch_tab")),
-            tab_query=str(step.get("tab_query", "")),
-            seconds=(float(sec) if sec is not None else None),
-            rate=(float(rate) if rate is not None else None),
-            target_text=str(step.get("target_text", "")),
+            str(step.get("action", "switch_tab")), tab_query=str(step.get("tab_query", "")),
+            seconds=(float(sec) if sec is not None else None), rate=(float(rate) if rate is not None else None), target_text=str(step.get("target_text", "")),
         )
         out["msg"], out["ui_changed"] = msg, ok
         return out
 
     if tool == "browser_tab":
-        fn = hooks["control_browser_tab"]
-        out["msg"] = fn(str(step.get("tab_query", "")), str(step.get("action", "switch")), bool(step.get("return_to_previous", False)))
+        out["msg"] = hooks["control_browser_tab"](str(step.get("tab_query", "")), str(step.get("action", "switch")), bool(step.get("return_to_previous", False)))
         out["ui_changed"] = True
         return out
 
     if tool == "send_discord_message":
-        fn = hooks["send_discord_message"]
-        out["msg"] = fn(str(step.get("recipient", "")), str(step.get("message", "")))
+        out["msg"] = hooks["send_discord_message"](str(step.get("recipient", "")), str(step.get("message", "")))
         out["ui_changed"] = True
         return out
 
@@ -185,13 +207,11 @@ async def execute_agent_step(
         return out
 
     if tool == "web_lookup":
-        out["msg"] = hooks["live_web_lookup"](str(step.get("query", "") or transcript), transcript)
-        out["reobs"] = True
+        out["msg"], out["reobs"] = hooks["live_web_lookup"](str(step.get("query", "") or transcript), transcript), True
         return out
 
     if tool == "phone_command":
-        out["msg"] = await bridge.send_phone_action("utterance", {"text": str(step.get("utterance", "") or transcript)})
-        out["ui_changed"] = True
+        out["msg"], out["ui_changed"] = await bridge.send_phone_action("utterance", {"text": str(step.get("utterance", "") or transcript)}), True
         return out
 
     if tool == "save_note":
@@ -222,8 +242,7 @@ async def execute_agent_step(
 
     if tool == "pc_shell_confirm":
         _, msg, p = executor.queue_shell_command(str(step.get("cmd", "")))
-        out["msg"] = msg
-        out["pending"] = None if not p else {"action_id": p.action_id, "summary": p.summary, "kind": p.kind}
+        out["msg"], out["pending"] = msg, (None if not p else {"action_id": p.action_id, "summary": p.summary, "kind": p.kind})
         return out
 
     out["msg"] = f"Bilinmeyen araç: {tool}"

@@ -1,4 +1,4 @@
-"""Local-first multimodal reasoning engine (Ollama qwen3-vl:8b-instruct -> optional Gemini cloud fallback)."""
+"""Local-first multimodal reasoning engine (Ollama qwen3-vl:8b-instruct + optional free Groq 70B & Gemini)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from jarvis_core.gemini_service import GeminiService
 logger = logging.getLogger("jarvis.brain")
 
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 _PREFERRED_VISION_TAGS = ("qwen3-vl:8b-instruct", "qwen3-vl", "qwen2.5vl", "qwen2.5-vl", "gemma3", "llama3.2-vision", "minicpm-v")
 
 
@@ -30,16 +31,12 @@ def _extract_json_block(text: str) -> str:
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
     start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start != -1 and end > start:
-        return cleaned[start : end + 1]
-    return cleaned
+    return cleaned[start : end + 1] if (start != -1 and end > start) else cleaned
 
 
 def _find_ollama_exe() -> str:
     local_exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
-    if local_exe.exists():
-        return str(local_exe)
-    return shutil.which("ollama") or ""
+    return str(local_exe) if local_exe.exists() else (shutil.which("ollama") or "")
 
 
 async def ensure_ollama_running(base_url: str = OLLAMA_BASE_URL) -> bool:
@@ -127,17 +124,59 @@ async def warm_up_local_brain(cfg: PcConfig) -> None:
         logger.debug("Local brain warm-up skipped: %s", exc)
 
 
+async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model: str = "llama-3.3-70b-versatile") -> tuple[bool, str]:
+    payload = {
+        "model": model,
+        "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.1,
+        "max_tokens": 450,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post(GROQ_CHAT_URL, json=payload, headers={"Authorization": f"Bearer {api_key.strip()}"})
+            if resp.status_code >= 400:
+                return False, f"Groq HTTP {resp.status_code}: {resp.text[:160]}"
+            content = str((resp.json().get("choices") or [{}])[0].get("message", {}).get("content", "")).strip()
+            extracted = _extract_json_block(content)
+            json.loads(extracted)
+            return True, extracted
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+        return False, f"Groq hatası: {type(exc).__name__}: {exc}"
+
+
 class LocalFirstBrain:
-    """Routes reasoning through local Ollama VLM first, falling back to Gemini only when configured."""
+    """Routes vision+action reasoning via local Ollama first; uses optional free Groq 70B for fast text planning."""
 
     def __init__(self, gemini: GeminiService) -> None:
         self.gemini = gemini
+
+    async def ask_fast_text_json(self, cfg: PcConfig, sys_prompt: str, user_prompt: str) -> tuple[bool, str]:
+        provider = (cfg.ai_provider or "auto").strip().lower()
+        groq_key = cfg.groq_api_key.strip()
+        if groq_key and provider != "local":
+            ok, raw = await call_groq_json(groq_key, sys_prompt, user_prompt)
+            if ok:
+                return True, raw
+            logger.debug("Groq text call fallback to Ollama: %s", raw)
+
+        installed = await list_ollama_models(auto_start=True)
+        model = pick_best_ollama_model(installed, cfg.ollama_model)
+        if model:
+            return await self._call_ollama_chat(model, sys_prompt, user_prompt, monitor_images=None, num_predict=260)
+        return False, "Yerel metin modeli hazır değil."
 
     async def ask_json_multimodal(
         self, cfg: PcConfig, sys_prompt: str, prompt: str, wav_bytes: bytes | None = None, monitor_images: list[tuple[int, bytes, Any]] | None = None,
     ) -> tuple[bool, str]:
         provider = (cfg.ai_provider or "auto").strip().lower()
-        has_gemini_key = bool(cfg.gemini_api_key.strip() and cfg.gemini_api_key.strip() != "BURAYA_GEMINI_API_KEY_YAZIN")
+        has_gemini = bool(cfg.gemini_api_key.strip() and cfg.gemini_api_key.strip() != "BURAYA_GEMINI_API_KEY_YAZIN")
+        groq_key = cfg.groq_api_key.strip()
+
+        if not monitor_images and groq_key and provider != "local":
+            ok, raw = await call_groq_json(groq_key, sys_prompt, prompt)
+            if ok:
+                return True, raw
 
         if provider != "gemini":
             installed = await list_ollama_models(auto_start=True)
@@ -150,12 +189,14 @@ class LocalFirstBrain:
             elif provider == "local":
                 return False, f"Yerel Ollama veya vision modeli hazır değil. '{cfg.ollama_model}' indirili olduğundan emin ol."
 
-        if has_gemini_key and provider in ("auto", "gemini"):
+        if has_gemini and provider in ("auto", "gemini"):
             return await self.gemini.ask_json_multimodal(cfg.gemini_api_key, sys_prompt, prompt, wav_bytes=wav_bytes, monitor_images=monitor_images)
         return False, "Yerel Ollama modeli yanıt vermedi ve geçerli bir Gemini API anahtarı ayarlı değil."
 
     @staticmethod
-    async def _call_ollama_chat(model: str, sys_prompt: str, prompt: str, monitor_images: list[tuple[int, bytes, Any]] | None = None) -> tuple[bool, str]:
+    async def _call_ollama_chat(
+        model: str, sys_prompt: str, prompt: str, monitor_images: list[tuple[int, bytes, Any]] | None = None, num_predict: int = 450,
+    ) -> tuple[bool, str]:
         images_b64: list[str] = []
         screen_notes: list[str] = []
         if monitor_images:
@@ -175,7 +216,7 @@ class LocalFirstBrain:
             "think": False,
             "stream": False,
             "keep_alive": "60m",
-            "options": {"temperature": 0.1, "num_ctx": 6144, "num_predict": 450},
+            "options": {"temperature": 0.1, "num_ctx": 6144, "num_predict": num_predict},
         }
         try:
             async with httpx.AsyncClient(timeout=40.0) as client:

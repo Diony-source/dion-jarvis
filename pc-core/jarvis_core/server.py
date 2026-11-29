@@ -18,7 +18,7 @@ from jarvis_core.brain_engine import warm_up_local_brain
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.browser_bridge import browser_bridge
 from jarvis_core.config_store import ConfigStore
-from jarvis_core.desktop_agent import run_agent_turn
+from jarvis_core.desktop_agent import run_agent_turn, set_step_status_hook
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.live_tracker import live_tracker
 from jarvis_core.memory_db import MemoryDb
@@ -28,6 +28,7 @@ from jarvis_core.pair_routes import create_pair_router
 from jarvis_core.pc_executor import PcExecutor
 from jarvis_core.turkish_router import TurkishRouter
 from jarvis_core.voice_engine import PcVoiceEngine
+from jarvis_core.watcher_service import watcher_service
 
 logger = logging.getLogger("jarvis.server")
 PC_CORE_ROOT = Path(__file__).resolve().parent.parent
@@ -65,6 +66,8 @@ voice_engine = PcVoiceEngine(
     assets_dir=ASSETS_DIR, config_store=config_store, memory_db=memory_db,
     gemini=gemini, on_route_command=_handle_routed_voice, on_ui_event=_dispatch_ui_event,
 )
+set_step_status_hook(lambda msg: _dispatch_ui_event({"phase": "thinking", "status": msg}))
+watcher_service.set_notifier(lambda msg: _dispatch_ui_event({"phase": "idle", "status": "Hazır", "reply": msg}))
 
 
 @asynccontextmanager
@@ -77,13 +80,14 @@ async def lifespan(_: FastAPI):
     pair_relay.start(loop)
     asyncio.create_task(warm_up_local_brain(config_store.config))
     yield
+    watcher_service.cancel_watch()
     pair_relay.stop()
     live_tracker.stop()
     voice_engine.stop()
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.18.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.19.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
 app.include_router(create_ota_router(PC_CORE_ROOT.parent))
@@ -96,16 +100,10 @@ class CommandBody(BaseModel):
 
 
 class SettingsBody(BaseModel):
-    user_name: str | None = None
-    gemini_api_key: str | None = None
-    ai_provider: str | None = None
-    ollama_model: str | None = None
-    stt_model: str | None = None
-    wake_word_threshold: float | None = None
-    pc_voice_enabled: bool | None = None
-    screen_vision_enabled: bool | None = None
-    wake_mode: str | None = None
-    speech_pause_seconds: float | None = None
+    user_name: str | None = None; gemini_api_key: str | None = None; groq_api_key: str | None = None
+    ai_provider: str | None = None; ollama_model: str | None = None; stt_model: str | None = None
+    wake_word_threshold: float | None = None; pc_voice_enabled: bool | None = None
+    screen_vision_enabled: bool | None = None; wake_mode: str | None = None; speech_pause_seconds: float | None = None
 
 
 class TestGeminiBody(BaseModel):
@@ -122,6 +120,7 @@ async def get_state() -> dict[str, Any]:
     cfg = config_store.config
     return {
         "user_name": cfg.user_name, "masked_api_key": config_store.masked_key(), "has_api_key": bool(cfg.gemini_api_key),
+        "masked_groq_key": config_store.masked_groq_key(), "has_groq_key": bool(cfg.groq_api_key),
         "ai_provider": cfg.ai_provider, "ollama_model": cfg.ollama_model, "stt_model": cfg.stt_model,
         "tailscale_ip": config_store.detect_tailscale_ip(), "lan_ip": config_store.detect_lan_ip(), "port": cfg.port,
         "pair_token": cfg.pair_token, "jarvis_id": config_store.formatted_jarvis_id(), "pair_pin": cfg.pair_pin,
@@ -169,7 +168,7 @@ async def complete_task(task_id: int) -> dict[str, Any]:
 @app.post("/api/settings")
 async def update_settings(body: SettingsBody) -> dict[str, Any]:
     cfg = config_store.update(**body.model_dump(exclude_none=True))
-    return {"ok": True, "user_name": cfg.user_name, "ai_provider": cfg.ai_provider, "ollama_model": cfg.ollama_model, "masked_api_key": config_store.masked_key()}
+    return {"ok": True, "user_name": cfg.user_name, "ai_provider": cfg.ai_provider, "ollama_model": cfg.ollama_model, "masked_api_key": config_store.masked_key(), "masked_groq_key": config_store.masked_groq_key()}
 
 
 @app.post("/api/test-gemini")

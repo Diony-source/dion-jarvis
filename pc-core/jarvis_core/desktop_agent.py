@@ -1,4 +1,4 @@
-"""Universal ReAct desktop GUI agent: local STT, SoM UIA perception, Ollama-first brain & state-diff loop."""
+"""Universal 12-step ReAct desktop agent: GPU STT, two-stage planner, anti-lecture guard & state-diff loop."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import inspect
 import json
 import logging
 import time
-from typing import Any
+from typing import Any, Callable
 
 from jarvis_core.agent_tools import capture_state_signature, execute_agent_step, format_state_diff
 from jarvis_core.brain_engine import LocalFirstBrain
@@ -15,6 +15,7 @@ from jarvis_core.browser_tabs import control_browser_tab, list_open_browser_tabs
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.expert_personas import build_expert_prompt_addon
 from jarvis_core.gemini_service import GeminiService
+from jarvis_core.intent_planner import build_goal_plan, is_passive_lecture
 from jarvis_core.live_tracker import live_tracker
 from jarvis_core.local_stt import transcribe_wav_bytes
 from jarvis_core.media_session import format_media_sessions_summary, get_active_media_sessions
@@ -30,16 +31,22 @@ from jarvis_core.web_research import live_web_lookup
 from jarvis_core.win_automation import list_open_windows, send_discord_message
 
 logger = logging.getLogger("jarvis.agent")
+MAX_STEPS = 12
+_step_status_hook: Callable[[str], None] | None = None
 
 
-def _select_monitors_for_turn(cfg_vision: bool, step_idx: int, transcript: str, has_audio: bool, wins: list[dict[str, Any]], elements: list[dict[str, Any]]) -> list[tuple[int, bytes, MonitorRect]]:
+def set_step_status_hook(fn: Callable[[str], None] | None) -> None:
+    global _step_status_hook
+    _step_status_hook = fn
+
+
+def _select_monitors(cfg_vision: bool, step_idx: int, transcript: str, has_audio: bool, wins: list[dict[str, Any]], elements: list[dict[str, Any]]) -> list[tuple[int, bytes, MonitorRect]]:
     if not cfg_vision and step_idx == 0:
         return []
     low = transcript.lower()
     if not has_audio and step_idx == 0 and any(k in low for k in ("hava durumu", "kaç derece", "nasılsın", "not al", "görev ekle")) and "ekran" not in low:
         return []
-    target_hints = ("spotify", "discord", "whatsapp", "brave", "chrome", "edge", "youtube", "steam", "vlc")
-    for hint in target_hints:
+    for hint in ("spotify", "discord", "whatsapp", "brave", "chrome", "edge", "youtube", "steam", "vlc"):
         if hint in low:
             matched = [w for w in wins if hint in w.get("process", "").lower() or hint in w.get("title", "").lower()]
             if len({w.get("monitor", 1) for w in matched}) == 1:
@@ -52,44 +59,53 @@ def _select_monitors_for_turn(cfg_vision: bool, step_idx: int, transcript: str, 
 
 def _build_agent_prompt(
     user_name: str, context: str, skills_ctx: str, expert_ctx: str, telemetry: str,
-    truth_note: str, wins_text: str, tabs_text: str, elements_text: str, media_text: str, active_win: str, observations: list[str],
+    truth_note: str, wins_text: str, tabs_text: str, elements_text: str, media_text: str,
+    active_win: str, observations: list[str], goal_plan: dict[str, Any] | None = None,
 ) -> str:
     obs_block = ("\n\nÖnceki Adım Gözlemleri:\n" + "\n".join(observations)) if observations else ""
     mem_block = f"\n\nİkinci Beyin (Hafıza):\n{context}" if context else ""
     skill_block = f"\n\n{skills_ctx}" if skills_ctx else ""
     truth_block = f"\n\nUYARI ({truth_note})" if truth_note else ""
+    plan_block = ""
+    if goal_plan and goal_plan.get("goal"):
+        typed = f"\nYAZILACAK SAF METİN: {goal_plan['text_to_type']}" if goal_plan.get("text_to_type") else ""
+        plan_block = f"\nNET HEDEF ({goal_plan['mode']}): {goal_plan['goal']}{typed}\nBİTİŞ KOŞULU: {goal_plan['done_check']}"
     return (
         f"Sen {user_name} adlı kullanıcının Windows PC ve telefonunu yöneten evrensel Türkçe ajan Jarvis'sin.\n"
-        f"{telemetry}\n{expert_ctx}\n"
+        f"{telemetry}\n{expert_ctx}{plan_block}\n"
         'SADECE şu JSON şemasında dön: {"transcript":"","steps":[],"need_reobserve":false,"remember_facts":[],"reply":""}\n'
         "Evrensel Araçlar (`steps`):\n"
-        '- {"tool":"click_element","id":12,"button":"left|double|right|hover"} (Ekrandaki numaralı UI öğesine doğrudan tıkla)\n'
+        '- {"tool":"click_element","id":12,"button":"left|double|right|hover"} / {"tool":"hover_inspect","id":12}\n'
         '- {"tool":"click_screen","monitor":1,"x_norm":500,"y_norm":300,"button":"left|double|right|hover"}\n'
         '- {"tool":"drag_screen","monitor":1,"x_norm":200,"y_norm":800,"end_x_norm":500,"end_y_norm":800}\n'
         '- {"tool":"scroll_screen","monitor":1,"x_norm":500,"y_norm":500,"direction":"down|up","amount":420}\n'
-        '- {"tool":"crop_zoom","monitor":1,"x_norm":500,"y_norm":500} (Küçük/kalabalık alana yakınlaş)\n'
+        '- {"tool":"crop_zoom","monitor":1,"x_norm":500,"y_norm":500}\n'
         '- {"tool":"type_text","text":"metin","press_enter":true,"clear_first":false} / {"tool":"press_hotkey","keys":["ctrl","f"]}\n'
-        '- {"tool":"focus_window","query":"uygulama/pencere"} / {"tool":"open_app_or_url","target":"uygulama veya url"}\n'
+        '- {"tool":"focus_window","query":"pencere"} / {"tool":"open_app_or_url","target":"uygulama veya url"}\n'
         '- {"tool":"media_control","action":"play|pause|play_pause|next|prev|seek_to|seek_relative","seconds":200,"app_hint":""}\n'
         '- {"tool":"browser_action","action":"seek_video|set_rate|play_video|pause_video|skip_ad|click_text|switch_tab|close_tab|mute_tab","tab_query":"","seconds":200,"rate":1.5,"target_text":""}\n'
-        '- {"tool":"web_lookup","query":"arama"} / {"tool":"phone_command","utterance":"komut"}\n'
-        '- {"tool":"save_note","content":"not"} / {"tool":"clear_notes"} / {"tool":"save_task","title":"görev"} / {"tool":"pc_shutdown_confirm","minutes":5} / {"tool":"pc_shell_confirm","cmd":"komut"}\n'
+        '- {"tool":"watch_and_act","condition":"media_ended|delay_seconds","wait_seconds":15,"then_tool":"scroll_screen","then_args":{"direction":"down"}}\n'
+        '- {"tool":"web_lookup","query":"arama"} / {"tool":"phone_command","utterance":"komut"} / {"tool":"save_note","content":""} / {"tool":"clear_notes"} / {"tool":"save_task","title":""}\n'
         "Kurallar:\n"
-        "1) Hiçbir uygulama için ezbere varsayım yapma. Ekranda [id] öğesi varsa koordinat tahmin etme, `click_element` kullan. İlk adımda sonuç değişmezse `need_reobserve:true` ile yeni ekranı gör.\n"
-        "2) Video dakikası/saniyesi/hızı istenirse doğrudan `browser_action` (`seek_video` saniye cinsinden, örn 3dk 20sn=200) veya `media_control` kullan.\n"
-        "3) Klasör/liste içinde şarkı istenirse `focus_window` -> [id] ile klasör/listeyi aç -> gerekirse `scroll_screen` veya `Ctrl+F` -> şarkıya double `click_element` uygula.\n"
-        "4) '2+2=5' gibi yanlış iddiaları kaydetme; `reply` markdown/emoji içermeyen 1-3 net Türkçe cümle olsun.\n"
+        "1) ASLA kullanıcıya 'tıklamanız yeterli / basmalısınız / açmam gerekiyor' diye akıl verme; doğrudan eylem aracını çalıştır.\n"
+        "2) Çok adımlı işlerde (3 durumlu Karıştır/Akıllı Mix, Sign In->Kayıt Ol, klasör->şarkı) TEK hamle yap, yeni durumu [id] durumundan kontrol etmeden 'yaptım' deme; emin değilsen `hover_inspect` kullan. Şifre/ödeme/CAPTCHA adımında dur ve kullanıcıya bırak.\n"
+        "3) 'Video bitince geç / X sn sonra yap' emrinde `watch_and_act` kullan (asla `seek_to` yapma).\n"
+        "4) Yazma emrinde YAZILACAK SAF METİN varsa yalnızca o metni `type_text` ile yaz; '2+2=5' gibi yanlış iddiaları kaydetme; `reply` markdown/emoji içermeyen 1-2 net cümle olsun.\n"
         f"Aktif Pencere: {active_win or '-'}\nAçık Pencereler: {wins_text or '-'}\n"
-        f"Tarayıcı Sekmeleri: {tabs_text or '-'}\nAktif Medya Oturumları: {media_text}\n"
-        f"Etkileşimli UI Öğeleri: {elements_text}"
+        f"Tarayıcı Sekmeleri: {tabs_text or '-'}\nMedya: {media_text}\nUI Öğeleri: {elements_text}"
         f"{truth_block}{skill_block}{mem_block}{obs_block}"
     )
 
 
-def _call_web_lookup(query: str, transcript: str) -> str:
-    if "user_transcript" in inspect.signature(live_web_lookup).parameters:
-        return live_web_lookup(query, user_transcript=transcript)
-    return live_web_lookup(query)
+def _dedup_steps(steps: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for st in steps[:5]:
+        if not isinstance(st, dict):
+            continue
+        if out and st.get("tool") == "scroll_screen" and out[-1].get("tool") == "scroll_screen":
+            continue
+        out.append(st)
+    return out
 
 
 async def run_agent_turn(
@@ -113,27 +129,36 @@ async def run_agent_turn(
     if transcript:
         apply_user_feedback_if_negative(memory_db, transcript)
 
-    hooks = {"send_discord_message": send_discord_message, "control_browser_tab": control_browser_tab, "live_web_lookup": _call_web_lookup}
+    def _web_fn(q: str, tr: str) -> str:
+        return live_web_lookup(q, user_transcript=tr) if "user_transcript" in inspect.signature(live_web_lookup).parameters else live_web_lookup(q)
 
-    for step_idx in range(6):
+    hooks = {"send_discord_message": send_discord_message, "control_browser_tab": control_browser_tab, "live_web_lookup": _web_fn}
+    goal_plan: dict[str, Any] | None = None
+
+    for step_idx in range(MAX_STEPS):
+        if _step_status_hook and step_idx > 0:
+            _step_status_hook(f"Adım {step_idx + 1}: Durum doğrulanıyor...")
         wins = list_open_windows()
-        target_hwnd = live_tracker.last_user_window_hwnd()
-        elements = inspect_window_elements(hwnd=target_hwnd, max_items=45)
+        elements = inspect_window_elements(hwnd=live_tracker.last_user_window_hwnd(), max_items=45)
         el_map = {int(e["id"]): e for e in elements}
-        monitors = [zoom_override] if zoom_override else _select_monitors_for_turn(cfg.screen_vision_enabled, step_idx, transcript, bool(wav_bytes), wins, elements)
+        monitors = [zoom_override] if zoom_override else _select_monitors(cfg.screen_vision_enabled, step_idx, transcript, bool(wav_bytes), wins, elements)
         zoom_override = None
         mon_map = {idx: rect for idx, _, rect in monitors}
         wins_text = " | ".join(f"[Ekran {w.get('monitor', 1)}] {w['process']}: {w['title'][:50]}" for w in wins[:12])
-        tabs_text = " | ".join((live_tracker.get_tabs() or list_open_browser_tabs())[:18])
+        tabs_text = " | ".join((live_tracker.get_tabs() or list_open_browser_tabs())[:20])
         active_win = get_active_window_title()
         media_text = format_media_sessions_summary(get_active_media_sessions())
+
+        if step_idx == 0 and not gemini_mocked and transcript:
+            goal_plan = await build_goal_plan(cfg, brain, transcript, active_win, wins_text, tabs_text, media_text)
+
         telemetry = live_tracker.build_telemetry_block(bridge.is_phone_connected(), bridge.connected_devices(), mon_map)
         truth = verify_text_truth(transcript)
         sys_prompt = _build_agent_prompt(
             cfg.user_name, memory_db.build_context_summary(transcript),
             get_relevant_skills_prompt(memory_db, transcript, wins), build_expert_prompt_addon(transcript, active_win),
             telemetry, truth.correction if truth.is_false_claim else "",
-            wins_text, tabs_text, format_elements_for_prompt(elements), media_text, active_win, observations,
+            wins_text, tabs_text, format_elements_for_prompt(elements), media_text, active_win, observations, goal_plan,
         )
         user_msg = (transcript or "Ses kaydını dinle, ekranı incele ve JSON döndür.") if step_idx == 0 else (transcript or "Gözleme göre sonraki adımı uygula veya yanıtla.")
         pass_wav = wav_bytes if (step_idx == 0 and not transcript) else None
@@ -159,23 +184,26 @@ async def run_agent_turn(
                 memory_db.upsert_facts(safe_facts)
                 facts_saved = True
 
-        steps = obj.get("steps") or []
+        steps = _dedup_steps(obj.get("steps") or [])
         reply = str(obj.get("reply") or "").strip() or reply
+
+        if not steps and goal_plan and goal_plan.get("mode") in ("act", "watch") and step_idx < 2 and (is_passive_lecture(reply) or step_idx == 0):
+            observations.append("- UYARI: `steps` boş döndü ve kullanıcıya tarif ettin. Tarif etmek YASAK! Hedefi gerçekleştirecek somut aracı şimdi `steps` içine koy.")
+            continue
+
         step_msgs: list[str] = []
         force_reobs = False
         before_sig = capture_state_signature() if steps else {}
         gui_touched = False
 
-        for st in steps[:5]:
-            if not isinstance(st, dict):
-                continue
+        for st in steps:
             tool_name = str(st.get("tool", ""))
             executed_tools.append(tool_name)
             res = await execute_agent_step(st, transcript, mon_map, el_map, executor, memory_db, bridge, source, hooks)
             force_reobs = force_reobs or bool(res["reobs"])
             if res.get("ui_changed"):
                 verified_success = True
-            if tool_name in ("click_element", "click_screen", "drag_screen", "scroll_screen", "type_text", "press_hotkey", "play_spotify", "focus_window"):
+            if tool_name in ("click_element", "hover_inspect", "click_screen", "drag_screen", "scroll_screen", "type_text", "press_hotkey", "play_spotify", "focus_window"):
                 gui_touched = True
             actions_log.append(f"{tool_name}: {res['msg']}")
             observations.append(f"- {tool_name} sonucu: {res['msg']}")
@@ -196,7 +224,7 @@ async def run_agent_turn(
 
         need_reobs = bool(obj.get("need_reobserve")) or force_reobs
         if not need_reobs or not steps:
-            if step_msgs and len(steps) == 1 and not force_reobs and isinstance(steps[0], dict) and steps[0].get("tool") in ("send_discord_message", "browser_tab", "clear_notes", "pc_shutdown_confirm", "pc_shell_confirm", "phone_command", "media_control", "browser_action"):
+            if step_msgs and len(steps) == 1 and not force_reobs and steps[0].get("tool") in ("send_discord_message", "browser_tab", "clear_notes", "pc_shutdown_confirm", "pc_shell_confirm", "phone_command", "media_control", "browser_action", "watch_and_act"):
                 reply = " ".join(step_msgs)
             break
 
