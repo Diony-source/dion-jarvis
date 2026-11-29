@@ -1,0 +1,5 @@
+{
+  "name": "jarvis-mcp-pack",
+  "disabled": true,
+  "description": "Bundled Context7 and Playwright MCP server config for dion-jarvis contributors (disabled by default to avoid duplicating global installs)."
+}
