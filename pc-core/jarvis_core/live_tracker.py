@@ -14,6 +14,7 @@ import psutil
 
 from jarvis_core.browser_tabs import list_open_browser_tabs
 from jarvis_core.screen_vision import get_cursor_position
+from jarvis_core.ui_inspector import get_monitor_index_for_point
 
 logger = logging.getLogger("jarvis.tracker")
 
@@ -37,15 +38,11 @@ def _read_window_meta(hwnd: int) -> dict[str, Any] | None:
         proc = psutil.Process(pid.value).name() if pid.value else ""
         rect = wintypes.RECT()
         _USER32.GetWindowRect(hwnd, ctypes.byref(rect))
-        mon = 2 if rect.left >= 2560 else 1
-        return {
-            "hwnd": int(hwnd),
-            "process": proc,
-            "title": title,
-            "monitor": mon,
-            "rect": (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top),
-        }
-    except Exception:
+        w, h = rect.right - rect.left, rect.bottom - rect.top
+        mon = get_monitor_index_for_point(rect.left + w // 2, rect.top + h // 2)
+        return {"hwnd": int(hwnd), "process": proc, "title": title, "monitor": mon, "rect": (rect.left, rect.top, w, h)}
+    except Exception as exc:
+        logger.debug("Read window meta skipped: %s", exc)
         return None
 
 
@@ -59,7 +56,8 @@ def _hovered_window_at(cx: int, cy: int) -> dict[str, Any] | None:
             return None
         root = _USER32.GetAncestor(hwnd, _GA_ROOT) or hwnd
         return _read_window_meta(int(root))
-    except Exception:
+    except Exception as exc:
+        logger.debug("Hovered window lookup skipped: %s", exc)
         return None
 
 
@@ -133,6 +131,11 @@ class LiveDesktopTracker:
                 return str(self._speech_snap["last_user_win"].get("title", ""))
             return str((self._last_user_win or {}).get("title", ""))
 
+    def last_user_window_hwnd(self) -> int | None:
+        with self._lock:
+            snap_win = (self._speech_snap or {}).get("last_user_win") or self._last_user_win
+            return int(snap_win["hwnd"]) if snap_win and snap_win.get("hwnd") else None
+
     def get_tabs(self) -> list[str]:
         with self._lock:
             return list(self._tabs) if self._tabs else list_open_browser_tabs()
@@ -146,7 +149,7 @@ class LiveDesktopTracker:
             recent = [f"{w.get('process', '')}: {str(w.get('title', ''))[:32]}" for w in list(self._recent_wins)[:4]]
 
         norm_str = f"px=({cx},{cy})"
-        mon_num = 2 if cx >= 2560 else 1
+        mon_num = get_monitor_index_for_point(cx, cy)
         if mon_map:
             for idx, r in mon_map.items():
                 if r and r.left <= cx < r.left + r.width and r.top <= cy < r.top + r.height:

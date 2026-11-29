@@ -1,4 +1,4 @@
-"""Pre-seeded & self-learning procedural skill library with negative feedback adaptation."""
+"""Universal procedural skill memory with verified trajectory recording & negative feedback."""
 
 from __future__ import annotations
 
@@ -12,56 +12,32 @@ _TR_FOLD = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgios
 
 _STARTER_SKILLS: tuple[tuple[str, str, str, str], ...] = (
     (
-        "spotify_direct_play",
-        "Spotify",
-        "spotify sarki cal ac dinlet parca muzik search track",
-        "Spotify şarkı çalma: `play_spotify` aracını kullan. Araç Türkçe okunuşları ('my gazolin'->'my gasoline') düzeltir, Spotify penceresini açar ve alttaki çalma çubuğuna DEĞİL arama sonuçlarındaki gerçek şarkı satırına çift tıklayıp pencere başlığının yeni şarkıya değiştiğini doğrular.",
-    ),
-    (
-        "spotify_playlist_play",
-        "Spotify",
-        "spotify klasor liste listemden calmalistesi playlist neon",
-        "Spotify liste/klasörden şarkı açma: `play_spotify` aracına TAM cümleyi geçir; araç 'Kitaplığın' veya aramadan listeyi açıp Ctrl+F ile liste içinde şarkıyı filtreler ve çift tıklayarak pencere başlığını doğrular.",
-    ),
-    (
-        "discord_dm",
-        "Discord",
-        "discord mesaj at yolla kisi dm yaz",
-        "Discord DM: `send_discord_message` kullan (Odakla -> Esc -> Ctrl+K -> kişi adını yaz -> Enter -> mesajı yaz -> Enter).",
-    ),
-    (
-        "whatsapp_active_chat",
-        "WhatsApp",
-        "whatsapp sohbet mesaj yaz ekranda acik konusma",
-        "WhatsApp mesaj yazma: Açık pencereyi bul, alt ortadaki mesaj giriş kutusuna `click_screen` ile tıkla ve ardından `type_text` (press_enter:true) çalıştır.",
-    ),
-    (
-        "browser_tabs_semantic",
-        "Browser",
-        "sekme tab youtube durdur kapat gec sessiz video",
-        "Tarayıcı sekmesi: `Açık Tarayıcı Sekmeleri`nden doğru başlığı bulup `browser_tab` (`pause_video` / `close_tab` / `switch`, `return_to_previous:true`) çalıştır.",
-    ),
-    (
-        "universal_gui_explore",
+        "universal_ui_som",
         "Desktop",
-        "pencere uygulama buton tikla form dosya menü",
-        "Bilinmeyen masaüstü uygulaması: `focus_window` ile öne getir -> sadece o monitörün görüntüsünü incele -> hedef kontrolü `click_screen` + `type_text` / `press_hotkey` ile tamamla -> sonucu `need_reobserve` ile doğrula.",
+        "tikla ac sec liste klasor sarki buton menu uygulama",
+        "Evrensel UI: Önce `focus_window` ile hedef pencereyi öne al, ardından görüntüdeki [numaralı] UI öğelerine `click_element` (çift tık gerekiyorsa `button:'double'`) ile tıkla. Liste görünmüyorsa `scroll_screen` veya `press_hotkey` ['ctrl','f'] kullan.",
+    ),
+    (
+        "universal_browser_media",
+        "Browser",
+        "youtube video dakika saniye sar hiz durdur oynat sekme reklam",
+        "Evrensel Tarayıcı & Video: Video süresini/dakikasını değiştirmek, hızlandırmak veya reklam geçmek için `browser_action` (`seek_video`, `set_rate`, `skip_ad`, `click_text`) veya `media_control` (`seek_to`, `play_pause`) kullan.",
+    ),
+    (
+        "universal_media_session",
+        "Media",
+        "spotify muzik sarki cal oynat durdur sonraki onceki ses",
+        "Medya & Klasör: Genel durdur/geç/sar için `media_control`; belirli klasör/çalma listesi içinden seçim için `focus_window` -> [numaralı] sol menü öğesine `click_element` -> değişen öğeleri gözlemleyip seç.",
+    ),
+    (
+        "universal_crop_inspect",
+        "Vision",
+        "kucuk ikon buton yazi gorunmuyor yakinlas slider cubuk",
+        "Yakınlaştırma: Küçük ikon/slider veya kalabalık arayüzde emin değilsen `crop_zoom` ile o bölgeye yakınlaşıp sonraki adımda tıkla.",
     ),
 )
 
-_NEGATIVE_CUES = (
-    "yapamadin",
-    "acmadin",
-    "acmadi",
-    "calmadi",
-    "calamadin",
-    "yanlis sarki",
-    "sadece baslatti",
-    "onceki sarki",
-    "olmadi",
-    "calismadi",
-    "yine ayni",
-)
+_NEGATIVE_CUES = ("yapamadin", "acmadin", "acmadi", "calmadi", "calamadin", "yanlis", "olmadi", "calismadi", "yine ayni")
 
 
 def _ensure_table(memory_db: MemoryDb) -> None:
@@ -123,9 +99,9 @@ def get_relevant_skills_prompt(memory_db: MemoryDb, query: str, open_wins: list[
     top = [sk for _, sk in scored[:2]]
     if not top:
         return ""
-    lines = ["Öğrenilmiş Beceriler & Hata Dersleri:"]
+    lines = ["Öğrenilmiş Beceriler & Dersler:"]
     for sk in top:
-        avoid = f" (DİKKAT/KAÇIN: {sk['avoid_notes']})" if sk.get("avoid_notes") else ""
+        avoid = f" (KAÇIN: {sk['avoid_notes']})" if sk.get("avoid_notes") else ""
         lines.append(f"- [{sk['app_name']}] {sk['playbook']}{avoid}")
     return "\n".join(lines)
 
@@ -145,7 +121,7 @@ def record_trajectory(
     keywords = " ".join(re.findall(r"[a-z0-9]{3,}", query.translate(_TR_FOLD).lower())[:6])
     sig = "_".join(step_tools[:4])
     skill_id = f"learned_{clean_app}_{abs(hash(sig)) % 10000}"
-    playbook = f"Sorgu '{query[:45]}' için öğrenilen akış: {' -> '.join(step_tools[:5])}"
+    playbook = f"Sorgu '{query[:45]}' akışı: {' -> '.join(step_tools[:5])}"
     now = int(time.time())
     with memory_db._lock, memory_db._conn:
         row = memory_db._conn.execute("SELECT success_count, fail_count, avoid_notes FROM learned_skills WHERE skill_id = ?", (skill_id,)).fetchone()
@@ -173,17 +149,15 @@ def apply_user_feedback_if_negative(memory_db: MemoryDb, user_text: str) -> str 
     folded = (user_text or "").translate(_TR_FOLD).lower()
     if not any(cue in folded for cue in _NEGATIVE_CUES):
         return None
-    target_id = "spotify_direct_play"
-    if "klasor" in folded or "liste" in folded:
-        target_id = "spotify_playlist_play"
-    elif "discord" in folded:
-        target_id = "discord_dm"
-    elif "sekme" in folded or "youtube" in folded:
-        target_id = "browser_tabs_semantic"
-    lesson = f"Kullanıcı düzeltmesi: '{user_text.strip()[:90]}'"
+    target_id = "universal_ui_som"
+    if any(k in folded for k in ("video", "youtube", "sekme", "dakika", "saniye")):
+        target_id = "universal_browser_media"
+    elif any(k in folded for k in ("spotify", "sarki", "muzik", "cal")):
+        target_id = "universal_media_session"
+    lesson = f"Kullanıcı uyarısı: '{user_text.strip()[:90]}'"
     now = int(time.time())
     with memory_db._lock, memory_db._conn:
-        row = memory_db._conn.execute("SELECT avoid_notes, fail_count FROM learned_skills WHERE skill_id = ?", (target_id,)).fetchone()
+        row = memory_db._conn.execute("SELECT fail_count FROM learned_skills WHERE skill_id = ?", (target_id,)).fetchone()
         if row:
             memory_db._conn.execute(
                 "UPDATE learned_skills SET avoid_notes=?, fail_count=?, updated_at=? WHERE skill_id=?",

@@ -1,8 +1,9 @@
-"""FastAPI server exposing the Obsidian PC HUD, REST endpoints, and WS Bridge."""
+"""FastAPI server exposing the Obsidian PC HUD, REST endpoints, WS Bridge & Browser Bridge."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from jarvis_core.audio_routes import create_audio_router
+from jarvis_core.brain_engine import warm_up_local_brain
 from jarvis_core.bridge_hub import BridgeHub
+from jarvis_core.browser_bridge import browser_bridge
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.desktop_agent import run_agent_turn
 from jarvis_core.gemini_service import GeminiService
@@ -26,6 +29,7 @@ from jarvis_core.pc_executor import PcExecutor
 from jarvis_core.turkish_router import TurkishRouter
 from jarvis_core.voice_engine import PcVoiceEngine
 
+logger = logging.getLogger("jarvis.server")
 PC_CORE_ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = PC_CORE_ROOT / "web"
 ASSETS_DIR = PC_CORE_ROOT.parent / "app" / "src" / "main" / "assets"
@@ -37,7 +41,6 @@ gemini = GeminiService(memory_db)
 bridge = BridgeHub(memory_db)
 router = TurkishRouter(config_store, memory_db, executor, gemini, bridge)
 pair_relay = PairRelayService(config_store, bridge, lambda txt, src: router.handle(txt, source=src))
-
 ui_event_hook = None
 
 
@@ -59,12 +62,8 @@ def _dispatch_ui_event(payload: dict[str, Any]) -> None:
 
 
 voice_engine = PcVoiceEngine(
-    assets_dir=ASSETS_DIR,
-    config_store=config_store,
-    memory_db=memory_db,
-    gemini=gemini,
-    on_route_command=_handle_routed_voice,
-    on_ui_event=_dispatch_ui_event,
+    assets_dir=ASSETS_DIR, config_store=config_store, memory_db=memory_db,
+    gemini=gemini, on_route_command=_handle_routed_voice, on_ui_event=_dispatch_ui_event,
 )
 
 
@@ -76,6 +75,7 @@ async def lifespan(_: FastAPI):
         voice_engine.start(loop)
     live_tracker.start()
     pair_relay.start(loop)
+    asyncio.create_task(warm_up_local_brain(config_store.config))
     yield
     pair_relay.stop()
     live_tracker.stop()
@@ -83,7 +83,7 @@ async def lifespan(_: FastAPI):
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.17.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.18.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
 app.include_router(create_ota_router(PC_CORE_ROOT.parent))
@@ -98,6 +98,9 @@ class CommandBody(BaseModel):
 class SettingsBody(BaseModel):
     user_name: str | None = None
     gemini_api_key: str | None = None
+    ai_provider: str | None = None
+    ollama_model: str | None = None
+    stt_model: str | None = None
     wake_word_threshold: float | None = None
     pc_voice_enabled: bool | None = None
     screen_vision_enabled: bool | None = None
@@ -116,28 +119,19 @@ async def index() -> FileResponse:
 
 @app.get("/api/state")
 async def get_state() -> dict[str, Any]:
+    cfg = config_store.config
     return {
-        "user_name": config_store.config.user_name,
-        "masked_api_key": config_store.masked_key(),
-        "has_api_key": bool(config_store.config.gemini_api_key),
-        "tailscale_ip": config_store.detect_tailscale_ip(),
-        "lan_ip": config_store.detect_lan_ip(),
-        "port": config_store.config.port,
-        "pair_token": config_store.config.pair_token,
-        "jarvis_id": config_store.formatted_jarvis_id(),
-        "pair_pin": config_store.config.pair_pin,
+        "user_name": cfg.user_name, "masked_api_key": config_store.masked_key(), "has_api_key": bool(cfg.gemini_api_key),
+        "ai_provider": cfg.ai_provider, "ollama_model": cfg.ollama_model, "stt_model": cfg.stt_model,
+        "tailscale_ip": config_store.detect_tailscale_ip(), "lan_ip": config_store.detect_lan_ip(), "port": cfg.port,
+        "pair_token": cfg.pair_token, "jarvis_id": config_store.formatted_jarvis_id(), "pair_pin": cfg.pair_pin,
         "phone_connected": bridge.is_phone_connected() or pair_relay.is_relay_active(),
-        "connected_devices": bridge.connected_devices(),
-        "voice_running": voice_engine.running,
-        "voice_status": voice_engine.status,
-        "wake_word_threshold": config_store.config.wake_word_threshold,
-        "screen_vision_enabled": config_store.config.screen_vision_enabled,
-        "wake_mode": config_store.config.wake_mode,
-        "speech_pause_seconds": config_store.config.speech_pause_seconds,
-        "pending_action": router._pending_dict(),
-        "notes": memory_db.list_notes(limit=20),
-        "tasks": memory_db.list_tasks(include_done=True, limit=25),
-        "facts": memory_db.list_facts(limit=30),
+        "browser_bridge_connected": browser_bridge.is_connected(), "connected_devices": bridge.connected_devices(),
+        "voice_running": voice_engine.running, "voice_status": voice_engine.status,
+        "wake_word_threshold": cfg.wake_word_threshold, "screen_vision_enabled": cfg.screen_vision_enabled,
+        "wake_mode": cfg.wake_mode, "speech_pause_seconds": cfg.speech_pause_seconds,
+        "pending_action": router._pending_dict(), "notes": memory_db.list_notes(limit=20),
+        "tasks": memory_db.list_tasks(include_done=True, limit=25), "facts": memory_db.list_facts(limit=30),
         "history": memory_db.recent_conversations(limit=20),
     }
 
@@ -174,16 +168,8 @@ async def complete_task(task_id: int) -> dict[str, Any]:
 
 @app.post("/api/settings")
 async def update_settings(body: SettingsBody) -> dict[str, Any]:
-    cfg = config_store.update(
-        user_name=body.user_name,
-        gemini_api_key=body.gemini_api_key,
-        wake_word_threshold=body.wake_word_threshold,
-        pc_voice_enabled=body.pc_voice_enabled,
-        screen_vision_enabled=body.screen_vision_enabled,
-        wake_mode=body.wake_mode,
-        speech_pause_seconds=body.speech_pause_seconds,
-    )
-    return {"ok": True, "user_name": cfg.user_name, "masked_api_key": config_store.masked_key()}
+    cfg = config_store.update(**body.model_dump(exclude_none=True))
+    return {"ok": True, "user_name": cfg.user_name, "ai_provider": cfg.ai_provider, "ollama_model": cfg.ollama_model, "masked_api_key": config_store.masked_key()}
 
 
 @app.post("/api/test-gemini")
@@ -194,10 +180,7 @@ async def test_gemini(body: TestGeminiBody) -> dict[str, Any]:
 
 @app.get("/api/export-phone-config")
 async def export_phone_config() -> JSONResponse:
-    return JSONResponse(
-        content=config_store.export_phone_config(),
-        headers={"Content-Disposition": 'attachment; filename="jarvis-config.json"'},
-    )
+    return JSONResponse(content=config_store.export_phone_config(), headers={"Content-Disposition": 'attachment; filename="jarvis-config.json"'})
 
 
 @app.post("/api/voice/toggle")
@@ -229,12 +212,25 @@ async def hud_ws(ws: WebSocket) -> None:
         bridge.hud_sockets.discard(ws)
 
 
+@app.websocket("/ws/browser")
+async def browser_ws(ws: WebSocket) -> None:
+    origin = (ws.headers.get("origin") or "").lower()
+    if origin and not (origin.startswith("chrome-extension://") or origin.startswith("moz-extension://") or "127.0.0.1" in origin or "localhost" in origin):
+        await ws.close(code=4403)
+        return
+    await ws.accept()
+    await browser_bridge.register(ws)
+    try:
+        while True:
+            browser_bridge.handle_frame(await ws.receive_text())
+    except (WebSocketDisconnect, Exception) as exc:
+        logger.debug("Browser bridge disconnected: %s", exc)
+    finally:
+        browser_bridge.unregister(ws)
+
+
 @app.websocket("/ws/device")
-async def device_ws(
-    ws: WebSocket,
-    authorization: str | None = Header(default=None),
-    device_id: str = "android-phone",
-) -> None:
+async def device_ws(ws: WebSocket, authorization: str | None = Header(default=None), device_id: str = "android-phone") -> None:
     token = (authorization or "").replace("Bearer ", "").strip() or ws.query_params.get("token", "")
     if not bridge.verify_token(token, config_store.config.pair_token):
         await ws.close(code=4401)
@@ -244,11 +240,7 @@ async def device_ws(
     try:
         while True:
             raw = await ws.receive_text()
-            await bridge.handle_phone_frame(
-                device_id=device_id,
-                ws=ws,
-                raw_text=raw,
-                on_pc_command=lambda txt, src: router.handle(txt, source=src),
-            )
-    except (WebSocketDisconnect, Exception):
+            await bridge.handle_phone_frame(device_id=device_id, ws=ws, raw_text=raw, on_pc_command=lambda txt, src: router.handle(txt, source=src))
+    except (WebSocketDisconnect, Exception) as exc:
+        logger.debug("Phone bridge disconnected: %s", exc)
         await bridge.unregister_phone(device_id)

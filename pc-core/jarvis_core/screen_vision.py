@@ -1,13 +1,17 @@
-"""Active-cursor monitor capture with reticle annotation and pixel mapping."""
+"""Active-cursor monitor capture with SoM badges, coordinate ruler, zoom crop & pixel mapping."""
 
 from __future__ import annotations
 
 import ctypes
 import io
+import logging
 from dataclasses import dataclass
+from typing import Any
 
 import mss
 from PIL import Image, ImageDraw
+
+logger = logging.getLogger("jarvis.vision")
 
 
 @dataclass(frozen=True)
@@ -33,7 +37,8 @@ def get_cursor_position() -> tuple[int, int]:
     try:
         ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
         return int(pt.x), int(pt.y)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Cursor pos fallback: %s", exc)
         return 0, 0
 
 
@@ -50,8 +55,7 @@ def _draw_ruler_and_cursor(img: Image.Image, rect: MonitorRect, cx: int, cy: int
     draw.rectangle((0, 0, w, 16), fill=(10, 14, 22))
     draw.rectangle((0, 0, 26, h), fill=(10, 14, 22))
     for step in range(100, 1000, 100):
-        px = int(step * w / 1000)
-        py = int(step * h / 1000)
+        px, py = int(step * w / 1000), int(step * h / 1000)
         draw.line((px, 0, px, 16), fill=(56, 189, 248), width=1)
         draw.text((min(w - 24, px + 2), 2), str(step), fill=(226, 232, 240))
         draw.line((0, py, 26, py), fill=(56, 189, 248), width=1)
@@ -67,33 +71,63 @@ def _draw_ruler_and_cursor(img: Image.Image, rect: MonitorRect, cx: int, cy: int
         draw.text((min(w - 89, rx + 15), max(19, ry - 10)), f"M[{nx},{ny}]", fill=(56, 189, 248))
 
 
-def _encode_monitor_img(sct: mss.MSS, mon: dict, cx: int, cy: int, max_width: int) -> tuple[bytes, MonitorRect]:
+def annotate_som_boxes(jpeg_bytes: bytes, rect: MonitorRect, elements: list[dict[str, Any]]) -> bytes:
+    """Draws Set-of-Mark numbered badges [id] on matching monitor elements for zero-guess clicking."""
+    if not jpeg_bytes or not elements:
+        return jpeg_bytes
+    try:
+        img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
+        draw = ImageDraw.Draw(img)
+        w, h = img.size
+        sx = w / float(max(1, rect.width))
+        sy = h / float(max(1, rect.height))
+        for el in elements:
+            ex, ey = int(el["x"]), int(el["y"])
+            if not (rect.left <= ex < rect.left + rect.width and rect.top <= ey < rect.top + rect.height):
+                continue
+            rl, rt, rw, rh = el["rect"]
+            x1 = max(2, min(w - 4, int((rl - rect.left) * sx)))
+            y1 = max(18, min(h - 4, int((rt - rect.top) * sy)))
+            x2 = max(x1 + 6, min(w - 2, int((rl + rw - rect.left) * sx)))
+            y2 = max(y1 + 6, min(h - 2, int((rt + rh - rect.top) * sy)))
+            draw.rectangle((x1, y1, x2, y2), outline=(245, 158, 11), width=2)
+            tag = str(el["id"])
+            bw = 8 + len(tag) * 7
+            draw.rectangle((x1, max(18, y1 - 13), min(w - 2, x1 + bw), max(30, y1)), fill=(245, 158, 11))
+            draw.text((x1 + 3, max(19, y1 - 12)), tag, fill=(10, 14, 22))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=80, optimize=True)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.debug("SoM annotation skipped: %s", exc)
+        return jpeg_bytes
+
+
+def _encode_monitor_img(sct: mss.MSS, mon: dict, cx: int, cy: int, max_width: int, annotate: bool = True) -> tuple[bytes, MonitorRect]:
     shot = sct.grab(mon)
     img = Image.frombytes("RGB", shot.size, shot.rgb)
     rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
     if img.width > max_width:
         ratio = max_width / float(img.width)
         img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
-    _draw_ruler_and_cursor(img, rect, cx, cy)
+    if annotate:
+        _draw_ruler_and_cursor(img, rect, cx, cy)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=78, optimize=True)
     return buf.getvalue(), rect
 
 
 def capture_cursor_monitor(max_width: int = 1536) -> tuple[bytes | None, MonitorRect | None]:
-    """Captures the monitor under the mouse cursor and draws a subtle cyan reticle."""
     try:
         cx, cy = get_cursor_position()
         with mss.MSS() as sct:
-            mon = find_monitor_for_point(sct.monitors, cx, cy)
-            return _encode_monitor_img(sct, mon, cx, cy, max_width)
+            return _encode_monitor_img(sct, find_monitor_for_point(sct.monitors, cx, cy), cx, cy, max_width)
     except Exception as exc:
-        print(f"Screen capture skipped: {exc}")
+        logger.debug("Screen capture skipped: %s", exc)
         return None, None
 
 
 def capture_all_monitors(max_width: int = 1366) -> list[tuple[int, bytes, MonitorRect]]:
-    """Captures every active Windows monitor so dual-screen apps are all visible to the agent."""
     try:
         cx, cy = get_cursor_position()
         results: list[tuple[int, bytes, MonitorRect]] = []
@@ -103,29 +137,45 @@ def capture_all_monitors(max_width: int = 1366) -> list[tuple[int, bytes, Monito
                 results.append((idx, jpeg, rect))
         return results
     except Exception as exc:
-        print(f"Multi-monitor capture skipped: {exc}")
+        logger.debug("Multi-monitor capture skipped: %s", exc)
         return []
 
 
 def capture_monitor_by_index(monitor_idx: int = 1, max_width: int = 1152, quality: int = 72, annotate: bool = True) -> tuple[bytes | None, MonitorRect | None]:
-    """Captures a single specific monitor (1-based index) to minimize vision token usage or for screen peek."""
     try:
         cx, cy = get_cursor_position()
         with mss.MSS() as sct:
             monitors = sct.monitors[1:] or sct.monitors
-            idx = max(0, min(len(monitors) - 1, int(monitor_idx) - 1))
-            shot = sct.grab(monitors[idx])
-            img = Image.frombytes("RGB", shot.size, shot.rgb)
-            mon = monitors[idx]
-            rect = MonitorRect(int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
-            if img.width > max_width:
-                ratio = max_width / float(img.width)
-                img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
-            if annotate:
-                _draw_ruler_and_cursor(img, rect, cx, cy)
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=quality, optimize=True)
-            return buf.getvalue(), rect
+            mon = monitors[max(0, min(len(monitors) - 1, int(monitor_idx) - 1))]
+            jpeg, rect = _encode_monitor_img(sct, mon, cx, cy, max_width, annotate=annotate)
+            return jpeg, rect
     except Exception as exc:
-        print(f"Single-monitor capture skipped: {exc}")
+        logger.debug("Single-monitor capture skipped: %s", exc)
+        return None, None
+
+
+def capture_crop_zoom(monitor_idx: int, x_norm: float, y_norm: float, zoom: float = 2.6) -> tuple[bytes | None, MonitorRect | None]:
+    """Captures a zoomed native-res region around (x_norm, y_norm) with its own 0..1000 sub-rect."""
+    try:
+        cx, cy = get_cursor_position()
+        with mss.MSS() as sct:
+            monitors = sct.monitors[1:] or sct.monitors
+            mon = monitors[max(0, min(len(monitors) - 1, int(monitor_idx) - 1))]
+            shot = sct.grab(mon)
+            img = Image.frombytes("RGB", shot.size, shot.rgb)
+            mw, mh = img.size
+            cw = max(240, int(mw / max(1.5, zoom)))
+            ch = max(180, int(mh / max(1.5, zoom)))
+            px = int(max(0.0, min(1000.0, x_norm)) / 1000.0 * mw)
+            py = int(max(0.0, min(1000.0, y_norm)) / 1000.0 * mh)
+            x1 = max(0, min(mw - cw, px - cw // 2))
+            y1 = max(0, min(mh - ch, py - ch // 2))
+            crop = img.crop((x1, y1, x1 + cw, y1 + ch))
+            sub_rect = MonitorRect(int(mon["left"]) + x1, int(mon["top"]) + y1, cw, ch)
+            _draw_ruler_and_cursor(crop, sub_rect, cx, cy)
+            buf = io.BytesIO()
+            crop.save(buf, format="JPEG", quality=85, optimize=True)
+            return buf.getvalue(), sub_rect
+    except Exception as exc:
+        logger.debug("Crop zoom capture skipped: %s", exc)
         return None, None

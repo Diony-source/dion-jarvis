@@ -1,0 +1,148 @@
+"""Windows Global System Media Transport Controls (GSMTC) session reader & seek controller."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import datetime
+import logging
+from typing import Any
+
+logger = logging.getLogger("jarvis.media_session")
+
+
+async def _get_manager():
+    from winsdk.windows.media.control import GlobalSystemMediaTransportControlsSessionManager
+
+    return await GlobalSystemMediaTransportControlsSessionManager.request_async()
+
+
+async def _list_sessions_coro() -> list[dict[str, Any]]:
+    mgr = await _get_manager()
+    sessions = mgr.get_sessions()
+    out: list[dict[str, Any]] = []
+    for sess in sessions:
+        app_id = str(getattr(sess, "source_app_user_model_id", "") or "").strip()
+        title, artist = "", ""
+        try:
+            props = await sess.try_get_media_properties_async()
+            if props:
+                title = str(getattr(props, "title", "") or "").strip()
+                artist = str(getattr(props, "artist", "") or "").strip()
+        except Exception as exc:
+            logger.debug("GSMTC media props skipped: %s", exc)
+        status_name = "unknown"
+        try:
+            pb = sess.get_playback_info()
+            if pb:
+                status_name = str(pb.playback_status).split(".")[-1].lower()
+        except Exception as exc:
+            logger.debug("GSMTC playback info skipped: %s", exc)
+        pos_sec, dur_sec = 0.0, 0.0
+        try:
+            tl = sess.get_timeline_properties()
+            if tl:
+                pos_sec = round(max(0.0, tl.position.total_seconds()), 1)
+                dur_sec = round(max(0.0, tl.end_time.total_seconds()), 1)
+        except Exception as exc:
+            logger.debug("GSMTC timeline skipped: %s", exc)
+        out.append({
+            "app": app_id,
+            "title": title,
+            "artist": artist,
+            "status": status_name,
+            "position_sec": pos_sec,
+            "duration_sec": dur_sec,
+        })
+    return out
+
+
+async def _control_media_coro(action: str, seconds: float | None = None, app_hint: str = "") -> tuple[bool, str]:
+    mgr = await _get_manager()
+    sessions = list(mgr.get_sessions())
+    if not sessions:
+        return False, "Aktif Windows medya oturumu bulunamadı."
+
+    hint = app_hint.strip().lower()
+    target = None
+    if hint:
+        tokens = [t.strip() for t in hint.split("|") if t.strip()]
+        for sess in sessions:
+            aid = str(getattr(sess, "source_app_user_model_id", "") or "").lower()
+            if any(tok in aid for tok in tokens):
+                target = sess
+                break
+    if target is None:
+        target = mgr.get_current_session() or sessions[0]
+
+    act = action.strip().lower()
+    if act == "play":
+        ok = bool(await target.try_play_async())
+        return ok, "Medya oynatılıyor." if ok else "Oynatma komutu kabul edilmedi."
+    if act == "pause":
+        ok = bool(await target.try_pause_async())
+        return ok, "Medya duraklatıldı." if ok else "Duraklatma komutu kabul edilmedi."
+    if act == "play_pause":
+        ok = bool(await target.try_toggle_play_pause_async())
+        return ok, "Medya oynatma durumu değiştirildi." if ok else "Play/Pause desteklenmedi."
+    if act == "next":
+        ok = bool(await target.try_skip_next_async())
+        return ok, "Sonraki parçaya geçildi." if ok else "Sonraki parça desteklenmedi."
+    if act == "prev":
+        ok = bool(await target.try_skip_previous_async())
+        return ok, "Önceki parçaya geçildi." if ok else "Önceki parça desteklenmedi."
+    if act in ("seek_to", "seek_relative"):
+        tl = target.get_timeline_properties()
+        cur_sec = tl.position.total_seconds() if tl else 0.0
+        dur_sec = tl.end_time.total_seconds() if tl else 0.0
+        target_sec = float(seconds or 0.0) if act == "seek_to" else cur_sec + float(seconds or 0.0)
+        target_sec = max(0.0, min(dur_sec, target_sec) if dur_sec > 0 else target_sec)
+        ticks = int(round(target_sec * 10_000_000))
+        ok = bool(await target.try_change_playback_position_async(ticks))
+        mm, ss = divmod(int(target_sec), 60)
+        return ok, (f"Medya {mm}:{ss:02d} konumuna alındı." if ok else "Bu medya oynatıcı konum sarmayı GSMTC üzerinden desteklemiyor.")
+    return False, f"Bilinmeyen medya komutu: {action}"
+
+
+def _run_in_worker(coro_fn, *args, timeout: float = 2.5):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(coro_fn(*args))).result(timeout=timeout)
+
+
+def get_active_media_sessions() -> list[dict[str, Any]]:
+    try:
+        return _run_in_worker(_list_sessions_coro)
+    except Exception as exc:
+        logger.debug("GSMTC session list skipped: %s", exc)
+        return []
+
+
+def format_media_sessions_summary(sessions: list[dict[str, Any]]) -> str:
+    if not sessions:
+        return "-"
+    parts: list[str] = []
+    for s in sessions[:4]:
+        dur = f"{int(s['position_sec'])}s/{int(s['duration_sec'])}s" if s.get("duration_sec") else ""
+        parts.append(f"{s.get('app', '?')}: {s.get('title', '-')}" + (f" ({s.get('status', '')} {dur})" if dur or s.get("status") else ""))
+    return " | ".join(parts)
+
+
+def control_media(action: str, seconds: float | None = None, app_hint: str = "") -> tuple[bool, str]:
+    try:
+        ok, msg = _run_in_worker(_control_media_coro, action, seconds, app_hint)
+        if ok:
+            return True, msg
+    except Exception as exc:
+        logger.debug("GSMTC control_media failed: %s", exc)
+        msg = f"Medya oturumu hatası: {exc}"
+
+    if action in ("play_pause", "next", "prev"):
+        from jarvis_core.media_controller import send_media_key
+
+        return True, send_media_key(action)
+    return False, msg
+
+
+def format_timestamp(seconds: float) -> str:
+    td = datetime.timedelta(seconds=max(0, int(seconds)))
+    return str(td)

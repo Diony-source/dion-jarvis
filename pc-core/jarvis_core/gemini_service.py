@@ -12,7 +12,6 @@ import httpx
 
 from jarvis_core.expert_personas import build_expert_prompt_addon
 from jarvis_core.memory_db import MemoryDb
-from jarvis_core.ollama_fallback import try_local_ollama
 
 logger = logging.getLogger("jarvis.gemini")
 
@@ -58,8 +57,7 @@ class GeminiService:
     ) -> tuple[bool, str]:
         key = api_key.strip()
         if not key or key == "BURAYA_GEMINI_API_KEY_YAZIN":
-            local_reply = await try_local_ollama("Kullanıcı", prompt)
-            return False, local_reply or "Gemini API anahtarı ayarlı değil."
+            return False, "Gemini API anahtarı ayarlı değil."
         parts: list[dict[str, Any]] = []
         if wav_bytes:
             parts.append({"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav_bytes).decode("ascii")}})
@@ -130,10 +128,6 @@ class GeminiService:
             "generationConfig": {"temperature": 0.4, "maxOutputTokens": 512},
         }
         ok, text = await self._execute_cascade(key, payload)
-        if not ok and include_memory:
-            local_reply = await try_local_ollama(user_name, prompt)
-            if local_reply:
-                return True, local_reply
         return ok, text
 
     async def _execute_cascade(self, key: str, payload: dict[str, Any]) -> tuple[bool, str]:

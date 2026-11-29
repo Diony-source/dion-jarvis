@@ -1,4 +1,4 @@
-"""Deterministic Windows GUI automation: real window filtering, focus, hotkeys, Discord, and tabs."""
+"""Deterministic Windows GUI automation: real window filtering, focus, expanded hotkeys & Discord."""
 
 from __future__ import annotations
 
@@ -14,13 +14,34 @@ import psutil
 
 from jarvis_core.browser_tabs import control_browser_tab
 from jarvis_core.input_driver import send_vk_chord, type_unicode_text
+from jarvis_core.ui_inspector import get_monitor_index_for_point
 
 logger = logging.getLogger("jarvis.winauto")
 
 _USER32 = getattr(ctypes, "windll", None) and ctypes.windll.user32
 _SW_RESTORE = 9
-_VK = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "space": 0x20, "a": 0x41, "f": 0x46, "k": 0x4B, "l": 0x4C, "m": 0x4D, "t": 0x54, "v": 0x56, "w": 0x57}
-_APP_LAUNCH = {"discord": "Update.exe --processStart Discord.exe", "spotify": "spotify.exe", "chrome": "chrome.exe", "brave": "brave.exe", "msedge": "msedge.exe"}
+_VK: dict[str, int] = {
+    "ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B,
+    "enter": 0x0D, "return": 0x0D, "esc": 0x1B, "escape": 0x1B, "tab": 0x09,
+    "space": 0x20, "backspace": 0x08, "delete": 0x2E, "del": 0x2E,
+    "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+    "pageup": 0x21, "pagedown": 0x22, "end": 0x23, "home": 0x24,
+}
+for _i in range(10):
+    _VK[str(_i)] = 0x30 + _i
+for _c in range(26):
+    _VK[chr(97 + _c)] = 0x41 + _c
+for _f in range(1, 13):
+    _VK[f"f{_f}"] = 0x6F + _f
+
+_APP_LAUNCH = {
+    "discord": "Update.exe --processStart Discord.exe",
+    "spotify": "spotify.exe",
+    "chrome": "chrome.exe",
+    "brave": "brave.exe",
+    "msedge": "msedge.exe",
+    "edge": "msedge.exe",
+}
 _IGNORED_PROCS = {"textinputhost.exe", "applicationframehost.exe", "discordsystemhelper.exe", "spotifylauncher.exe", "pythonw.exe", "python.exe"}
 
 
@@ -52,11 +73,12 @@ def list_open_windows() -> list[dict[str, Any]]:
         _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         try:
             proc = psutil.Process(pid.value).name()
-        except Exception:
+        except Exception as exc:
+            logger.debug("Process name lookup skipped: %s", exc)
             proc = ""
         title = buf.value.strip()
         if title and proc.lower() not in _IGNORED_PROCS:
-            mon = 2 if rect.left >= 2560 else 1
+            mon = get_monitor_index_for_point(rect.left + width // 2, rect.top + height // 2)
             out.append({"hwnd": int(hwnd), "pid": int(pid.value), "process": proc, "title": title, "monitor": mon, "rect": (rect.left, rect.top, width, height)})
         return True
 

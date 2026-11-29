@@ -1,4 +1,4 @@
-"""PC Core configuration, hardware Jarvis ID, Pairing PIN, and Tailscale/LAN IP detection."""
+"""PC Core configuration, hardware Jarvis ID, Pairing PIN, local AI settings & Tailscale/LAN IP detection."""
 
 from __future__ import annotations
 
@@ -21,6 +21,9 @@ def _new_pin() -> str:
 class PcConfig:
     user_name: str = "Dion"
     gemini_api_key: str = ""
+    ai_provider: str = "auto"
+    ollama_model: str = "qwen3-vl:8b-instruct"
+    stt_model: str = "small"
     port: int = 8765
     pair_token: str = ""
     device_salt: str = ""
@@ -56,9 +59,19 @@ class ConfigStore:
                 tok = str(raw.get("pair_token", "")).strip() or secrets.token_hex(32)
                 if not raw.get("device_salt") or not raw.get("jarvis_id") or not raw.get("pair_pin") or not raw.get("pair_token"):
                     dirty = True
+                provider = str(raw.get("ai_provider", "auto")).strip().lower()
+                if provider not in ("auto", "local", "gemini"):
+                    provider = "auto"
+                raw_ollama = str(raw.get("ollama_model", "qwen3-vl:8b-instruct")).strip() or "qwen3-vl:8b-instruct"
+                if raw_ollama == "qwen3-vl:8b":
+                    raw_ollama = "qwen3-vl:8b-instruct"
+                    dirty = True
                 cfg = PcConfig(
                     user_name=str(raw.get("user_name", "Dion")).strip() or "Dion",
                     gemini_api_key=str(raw.get("gemini_api_key", "")).strip(),
+                    ai_provider=provider,
+                    ollama_model=raw_ollama,
+                    stt_model=str(raw.get("stt_model", "small")).strip() or "small",
                     port=int(raw.get("port", 8765)),
                     pair_token=tok,
                     device_salt=salt,
@@ -102,6 +115,10 @@ class ConfigStore:
                 data[key] = value
         data["user_name"] = str(data["user_name"]).strip() or "Dion"
         data["gemini_api_key"] = str(data["gemini_api_key"]).strip()
+        if str(data.get("ai_provider", "auto")).strip().lower() not in ("auto", "local", "gemini"):
+            data["ai_provider"] = "auto"
+        data["ollama_model"] = str(data.get("ollama_model") or "qwen3-vl:8b-instruct").strip() or "qwen3-vl:8b-instruct"
+        data["stt_model"] = str(data.get("stt_model") or "small").strip() or "small"
         data["wake_word_threshold"] = max(0.05, min(0.70, float(data["wake_word_threshold"])))
         data["speech_pause_seconds"] = max(1.5, min(6.0, float(data.get("speech_pause_seconds", 3.4))))
         if data.get("wake_mode") not in ("jarvis", "hey_jarvis", "both"):
