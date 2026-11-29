@@ -23,6 +23,7 @@ from jarvis_core.spotify_skill import ensure_spotify_front
 from jarvis_core.watcher_service import watcher_service
 from jarvis_core.web_dom_agent import run_web_dom_agent
 from jarvis_core.web_research import live_web_lookup
+from jarvis_core.whatsapp_desktop import send_whatsapp_desktop_message
 from jarvis_core.win_automation import press_hotkey, send_discord_message
 
 _TR_FOLD = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")
@@ -38,13 +39,14 @@ _FAST_SYS_PROMPT = (
     '- spotify_play: {"query":"şarkı/sanatçı","playlist":"çalma listesi adı (yoksa boş)","radio":false} (KURAL: Liste adlarını ASLA İngilizceye çevirme; "Haftalık Keşif" ise "Haftalık Keşif" yaz)\n'
     '- spotify_control: {"action":"play|pause|next|prev|shuffle_on|shuffle_off|smart_mix_on|smart_mix_off|repeat_context|repeat_track|repeat_off|volume","volume_percent":50}\n'
     '- youtube_play: {"query":"somut video/şarkı"} ("herhangi bir İngilizce şarkı" -> "The Weeknd Blinding Lights", Türkçe için gerçek şarkı yaz)\n'
-    '- browser_control: {"action":"pause_video|play_video|seek_video|set_rate|skip_ad|switch_tab|close_tab|mute_tab|open_new_tab","tab_query":"sekme/video adı","seconds":135,"rate":1.5,"url":""}\n'
+    '- browser_control: {"action":"pause_video|play_video|seek_video|set_rate|set_volume|skip_ad|switch_tab|close_tab|mute_tab|open_new_tab","tab_query":"sekme/video adı (örn Kick veya YouTube)","seconds":135,"rate":1.5,"volume_percent":5,"url":""}\n'
+    '- whatsapp_send: {"recipient":"kendime | kişi veya grup adı | boş(açık sohbet)","message":"mesaj"} (WhatsApp masaüstü uygulamasıdır; ASLA web_dom_agent seçme!)\n'
     '- scroll_control: {"mode":"next_item|continuous|single","direction":"down|up"} ("sonraki Reels/Shorts" -> next_item; "ben dur diyene kadar yavaşça kaydır" -> continuous)\n'
     '- web_dom_agent: {"goal":"yapılacak web görevi","start_url":"https://x.com","tab_query":"sekme ipucu"}\n'
     '- discord_send: {"recipient":"kişi adı (mevcut/açık sohbette BOŞ bırak)","message":"mesaj"} (ASLA recipient="active" yazma)\n'
     '- daily_briefing: {} | open_app_or_url: {"target":"uygulama veya url"} | web_lookup: {"query":"arama"}\n'
     '- watch_and_act: {"condition":"media_ended|delay_seconds","wait_seconds":15,"then_tool":"scroll_screen"}\n'
-    '- chat: {} (sohbet -> reply doldur) | vision_agent: {} (yalnızca ekrana bakmak şartsa)'
+    '- chat: {} (sohbet -> reply doldur) | vision_agent: {} (ekrana bakmak VEYA oyun/masaüstü içindeki özel bir butona/karaktere tıklamak gerektiğinde seç; ASLA "aracım yok" deyip reddetme!)'
 )
 
 
@@ -151,8 +153,11 @@ async def _run_one_action(
         act = str(args.get("action") or "switch_tab").strip().lower()
         if act == "open_new_tab":
             return {"reply": executor.open_new_tab(str(args.get("url") or "https://www.youtube.com"))}
-        sec, rate = args.get("seconds"), args.get("rate")
-        _, msg = await execute_browser_action(act, tab_query=str(args.get("tab_query") or ""), seconds=(float(sec) if sec is not None else None), rate=(float(rate) if rate is not None else None), target_text=str(args.get("target_text") or ""))
+        sec, rate, vol = args.get("seconds"), args.get("rate"), args.get("volume_percent")
+        _, msg = await execute_browser_action(act, tab_query=str(args.get("tab_query") or ""), seconds=(float(sec) if sec is not None else None), rate=(float(rate) if rate is not None else None), target_text=str(args.get("target_text") or ""), volume_percent=(int(vol) if vol is not None else None))
+        return {"reply": msg}
+    if tool == "whatsapp_send":
+        _, msg = send_whatsapp_desktop_message(str(args.get("recipient") or ""), str(args.get("message") or ""))
         return {"reply": msg}
     if tool == "scroll_control":
         mode, d = str(args.get("mode") or "single").lower(), str(args.get("direction") or "down").lower()

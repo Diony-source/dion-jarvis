@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from jarvis_core import app_launcher, fast_dispatcher, watcher_service, win_automation
+from jarvis_core import app_launcher, browser_bridge, fast_dispatcher, watcher_service, win_automation
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.gemini_service import GeminiService
@@ -112,3 +112,45 @@ def test_continuous_scroll_cancels_cleanly(monkeypatch) -> None:
     assert "yavaş kaydırma" in msg.lower()
     cancel_msg = watcher_service.watcher_service.cancel_watch()
     assert "iptal" in cancel_msg.lower()
+
+
+def test_whatsapp_desktop_routing_set_volume_and_pause_guard(tmp_path: Path, monkeypatch) -> None:
+    cfg = ConfigStore(tmp_path / "cfg_v25")
+    cfg.update(ai_provider="local")
+    db = MemoryDb(tmp_path / "v25.db")
+    exe, gem, hub = PcExecutor(), GeminiService(db), BridgeHub(db)
+
+    wa_calls: list[tuple[str, str]] = []
+    vol_calls: list[tuple[str, str, int | None]] = []
+
+    monkeypatch.setattr(fast_dispatcher, "send_whatsapp_desktop_message", lambda r, m: wa_calls.append((r, m)) or (True, f"WA ok: {m}"))
+
+    async def fake_vol(act: str, tab_query: str = "", volume_percent: int | None = None, **_kw):
+        vol_calls.append((act, tab_query, volume_percent))
+        return True, f"'{tab_query}' ses %{volume_percent}"
+
+    monkeypatch.setattr(fast_dispatcher, "execute_browser_action", fake_vol)
+    answers = iter([
+        json.dumps({"actions": [{"tool": "whatsapp_send", "args": {"recipient": "kendime", "message": "selam"}}], "reply": ""}),
+        json.dumps({"actions": [{"tool": "browser_control", "args": {"action": "set_volume", "tab_query": "Kick", "volume_percent": 5}}], "reply": ""}),
+    ])
+
+    async def fake_llm(_self, *_a, **_kw):
+        return True, next(answers)
+
+    monkeypatch.setattr(fast_dispatcher.LocalFirstBrain, "ask_fast_text_json", fake_llm)
+    r_wa = asyncio.run(fast_dispatcher.dispatch_fast_command("WhatsApp'ta kendime selam diye yaz", "pc-voice", cfg, db, exe, gem, hub))
+    r_vol = asyncio.run(fast_dispatcher.dispatch_fast_command("Kick'in ses seviyesini %5 yap", "pc-voice", cfg, db, exe, gem, hub))
+    assert wa_calls == [("kendime", "selam")] and "selam" in r_wa["reply"]
+    assert vol_calls == [("set_volume", "Kick", 5)] and "%5" in r_vol["reply"]
+
+    monkeypatch.setattr(browser_bridge.browser_bridge, "is_connected", lambda: True)
+
+    async def fake_rpc_fail(*_a, **_kw):
+        return False, "Tarayıcıda şu an oynatılan aktif bir video bulunamadı."
+
+    monkeypatch.setattr(browser_bridge.browser_bridge, "call_rpc", fake_rpc_fail)
+    monkeypatch.setattr(browser_bridge, "get_active_media_sessions", lambda: [{"app": "Brave", "status": "paused"}])
+    ok_p, msg_p = asyncio.run(browser_bridge.execute_browser_action("pause_video", tab_query="YouTube"))
+    assert ok_p is False and "bulunamadı" in msg_p.lower()
+    db.close()

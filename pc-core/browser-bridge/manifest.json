@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Dion Jarvis Browser Bridge",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Local-only WebSocket bridge for Jarvis to inspect active/background tab DOM, click/type multi-step web flows & control HTML5 video playback.",
-  "permissions": ["tabs", "scripting", "activeTab"],
+  "permissions": ["tabs", "scripting", "activeTab", "alarms"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"

@@ -33,6 +33,19 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(() => { reconnectTimer = null; connectBridge(); }, 3000);
 }
 
+try {
+  chrome.alarms.create("jarvis_keepalive", { periodInMinutes: 0.4 });
+  chrome.alarms.onAlarm.addListener(() => connectBridge());
+} catch (_) {}
+
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try { ws.send('{"type":"ping"}'); } catch (_) {}
+  } else {
+    connectBridge();
+  }
+}, 20000);
+
 async function pushTabSnapshot() {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   try {
@@ -44,23 +57,29 @@ async function pushTabSnapshot() {
   } catch (_) {}
 }
 
-async function resolveTargetTab(tabQuery, strict = false) {
+async function resolveTargetTab(tabQuery, strict = false, preferAudible = false) {
   const tabs = await chrome.tabs.query({});
   const q = foldTr(tabQuery);
-  if (q) {
-    const words = q.split(/\s+/).filter((w) => w.length >= 2);
-    let best = null, bestScore = 0;
-    for (const t of tabs) {
-      const hay = foldTr((t.title || "") + " " + (t.url || ""));
-      let sc = hay.includes(q) ? 10 : 0;
+  const words = q ? q.split(/\s+/).filter((w) => w.length >= 2) : [];
+  let best = null, bestScore = 0;
+  for (const t of tabs) {
+    const hay = foldTr((t.title || "") + " " + (t.url || ""));
+    let sc = 0;
+    if (q) {
+      if (hay.includes(q)) sc += 10;
       for (const w of words) if (hay.includes(w)) sc += 2;
-      if ((q.includes("youtube") || q.includes("video")) && (t.url || "").includes("youtube.com")) sc += 1;
-      if ((q.includes("twitter") || q.includes("x.com")) && ((t.url || "").includes("x.com") || (t.url || "").includes("twitter.com"))) sc += 1;
-      if (sc > bestScore) { bestScore = sc; best = t; }
+      if ((q.includes("youtube") || q.includes("video")) && (t.url || "").includes("youtube.com")) sc += 2;
+      if ((q.includes("twitter") || q.includes("x.com")) && ((t.url || "").includes("x.com") || (t.url || "").includes("twitter.com"))) sc += 2;
+      if (sc === 0) continue;
+    } else if (!(t.url || "").startsWith("http")) {
+      continue;
     }
-    if (best) return best;
-    if (strict) return null;
+    if (preferAudible && t.audible) sc += 50;
+    if (t.active) sc += 25;
+    if (sc > bestScore) { bestScore = sc; best = t; }
   }
+  if (best) return best;
+  if (q && strict) return null;
   const active = tabs.find((t) => t.active && !(t.url || "").startsWith("chrome://"));
   return active || tabs.find((t) => (t.url || "").startsWith("http")) || tabs[0] || null;
 }
@@ -74,6 +93,15 @@ async function waitTabLoad(tabId) {
     } catch (_) { break; }
   }
   await new Promise((r) => setTimeout(r, 650));
+}
+
+async function execOnTab(tabId, action, msg) {
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: runPageAction,
+    args: [action, { seconds: msg.seconds ?? null, rate: msg.rate ?? null, volumePercent: msg.volume_percent ?? null, targetText: msg.target_text ?? "", targetId: msg.target_id ?? null, text: msg.text ?? "", pressEnter: !!msg.press_enter, direction: msg.direction ?? "down", amount: msg.amount ?? 500 }],
+  });
+  return result;
 }
 
 async function handleRpc(msg) {
@@ -94,8 +122,9 @@ async function handleRpc(msg) {
     return { ok: true, message: `'${targetUrl}' açıldı.` };
   }
 
-  const strictMatch = Boolean((msg.tab_query || "").trim()) && ["close_tab", "mute_tab", "switch_tab"].includes(action);
-  const tab = await resolveTargetTab(msg.tab_query || "", strictMatch);
+  const strictMatch = Boolean((msg.tab_query || "").trim()) && ["close_tab", "mute_tab", "switch_tab", "set_volume"].includes(action);
+  const preferAudible = ["pause_video", "mute_tab", "seek_video", "set_rate", "set_volume", "skip_ad"].includes(action);
+  const tab = await resolveTargetTab(msg.tab_query || "", strictMatch, preferAudible);
   if (!tab || !tab.id) {
     return { ok: false, message: strictMatch ? `'${msg.tab_query}' ile eşleşen açık sekme bulunamadı.` : "Uygun tarayıcı sekmesi bulunamadı." };
   }
@@ -108,19 +137,29 @@ async function handleRpc(msg) {
   }
 
   try {
-    const [{ result }] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: runPageAction,
-      args: [action, { seconds: msg.seconds ?? null, rate: msg.rate ?? null, targetText: msg.target_text ?? "", targetId: msg.target_id ?? null, text: msg.text ?? "", pressEnter: !!msg.press_enter, direction: msg.direction ?? "down", amount: msg.amount ?? 500 }],
-    });
-    return result || { ok: false, message: "Sayfa aksiyonu yanıt vermedi." };
+    const res = await execOnTab(tab.id, action, msg);
+    if (action === "pause_video" && res && res.alreadyPaused) {
+      const q = foldTr(msg.tab_query || "");
+      const tabs = await chrome.tabs.query({});
+      const extras = tabs.filter((t) => t.id && t.id !== tab.id && (t.url || "").startsWith("http") && (t.audible || (q && foldTr((t.title || "") + " " + (t.url || "")).includes(q))));
+      let totalPaused = 0, lastMsg = "";
+      for (const xt of extras) {
+        try {
+          const xr = await execOnTab(xt.id, action, msg);
+          if (xr && xr.ok) { totalPaused += xr.pausedCount || 1; lastMsg = xr.message; }
+        } catch (_) {}
+      }
+      if (totalPaused > 0) return { ok: true, message: lastMsg };
+      return { ok: false, message: "Tarayıcıda şu an oynatılan aktif bir video bulunamadı." };
+    }
+    return res || { ok: false, message: "Sayfa aksiyonu yanıt vermedi." };
   } catch (err) {
     return { ok: false, message: `Sekme erişim hatası: ${String(err)}` };
   }
 }
 
 function runPageAction(action, payload) {
-  const { seconds, rate, targetText, targetId, text, pressEnter, direction, amount } = payload || {};
+  const { seconds, rate, volumePercent, targetText, targetId, text, pressEnter, direction, amount } = payload || {};
   const vids = Array.from(document.querySelectorAll("video"));
   const v = vids.find((x) => !x.paused && x.readyState > 0) || vids.find((x) => x.duration > 0) || vids[0] || null;
   if (action === "seek_video") {
@@ -135,8 +174,20 @@ function runPageAction(action, payload) {
     v.playbackRate = r;
     return { ok: true, message: `Oynatma hızı ${r}x yapıldı.` };
   }
-  if (action === "play_video") { if (!v) return { ok: false, message: "Video bulunamadı." }; v.play(); return { ok: true, message: "Video oynatılıyor." }; }
-  if (action === "pause_video") { if (!v) return { ok: false, message: "Video bulunamadı." }; v.pause(); return { ok: true, message: "Video duraklatıldı." }; }
+  if (action === "set_volume") {
+    const media = Array.from(document.querySelectorAll("video, audio"));
+    if (!media.length) return { ok: false, message: "Sayfada ses/video oynatıcı bulunamadı." };
+    const pct = Math.max(0, Math.min(100, Math.round(Number(volumePercent ?? 50))));
+    media.forEach((m) => { m.volume = pct / 100; m.muted = pct === 0; });
+    return { ok: true, message: `'${document.title.slice(0, 36)}' ses seviyesi %${pct} yapıldı.` };
+  }
+  if (action === "play_video") { if (!v) return { ok: false, message: "Video bulunamadı." }; v.play(); return { ok: true, message: `'${document.title.slice(0, 42)}' oynatılıyor.` }; }
+  if (action === "pause_video") {
+    const playing = vids.filter((x) => !x.paused && x.readyState > 0);
+    if (!playing.length) return { ok: false, alreadyPaused: true, message: "Bu sekmede oynatılan aktif video yok." };
+    playing.forEach((x) => x.pause());
+    return { ok: true, pausedCount: playing.length, message: `'${document.title.slice(0, 42)}' videosu duraklatıldı.` };
+  }
   if (action === "next_short") {
     const nextBtn = document.querySelector("#navigation-button-down button, button[aria-label*='Next video'], button[aria-label*='Sonraki video']");
     if (nextBtn) { nextBtn.click(); return { ok: true, message: "Sonraki videoya geçildi." }; }
@@ -217,4 +268,3 @@ chrome.tabs.onUpdated.addListener(() => pushTabSnapshot());
 chrome.tabs.onActivated.addListener(() => pushTabSnapshot());
 chrome.tabs.onRemoved.addListener(() => pushTabSnapshot());
 connectBridge();
-setInterval(connectBridge, 10000);

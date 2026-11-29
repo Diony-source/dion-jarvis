@@ -53,6 +53,8 @@ class BrowserBridgeHub:
         except ValueError:
             return
         ftype = str(data.get("type", ""))
+        if ftype == "ping":
+            return
         if ftype == "browser_tabs" and isinstance(data.get("tabs"), list):
             self._tabs = [t for t in data["tabs"] if isinstance(t, dict)][:30]
         elif ftype == "browser_rpc_result":
@@ -119,15 +121,27 @@ def _focus_active_browser_and_toggle_video() -> tuple[bool, str]:
     return True, f"'{bwin['title'][:45]}' penceresinde video kontrol edildi."
 
 
+def _has_playing_browser_session() -> bool:
+    return any(
+        any(b in str(s.get("app", "")).lower() for b in ("brave", "chrome", "edge", "firefox", "opera"))
+        and str(s.get("status", "")).lower() == "playing"
+        for s in get_active_media_sessions()
+    )
+
+
 async def execute_browser_action(
     action: str, tab_query: str = "", seconds: float | None = None,
-    rate: float | None = None, target_text: str = "",
+    rate: float | None = None, target_text: str = "", volume_percent: int | None = None,
 ) -> tuple[bool, str]:
     act = action.strip().lower()
     if browser_bridge.is_connected():
-        ok, msg = await browser_bridge.call_rpc(act, tab_query=tab_query, seconds=seconds, rate=rate, target_text=target_text)
+        ok, msg = await browser_bridge.call_rpc(
+            act, tab_query=tab_query, seconds=seconds, rate=rate, target_text=target_text, volume_percent=volume_percent,
+        )
         if ok:
             return True, msg
+        if act == "pause_video" and not _has_playing_browser_session():
+            return False, msg
 
     if act == "seek_video" and seconds is not None:
         if tab_query:
@@ -146,16 +160,23 @@ async def execute_browser_action(
             st = browser_sess.get("status", "")
             if (act == "play_video" and st == "paused") or (act == "pause_video" and st == "playing"):
                 ok, msg = control_media("play" if act == "play_video" else "pause", app_hint="brave|chrome|edge|firefox|opera")
-                if ok:
+                if ok and (act != "pause_video" or (time.sleep(0.25) is None and not _has_playing_browser_session())):
                     return True, msg
+        if act == "pause_video" and not _has_playing_browser_session():
+            return False, "Tarayıcıda şu an oynatılan aktif bir video bulunamadı."
         if q_low in _GENERIC_VIDEO_QUERIES or not any(q_low in t.lower() for t in list_open_browser_tabs()):
-            return _focus_active_browser_and_toggle_video()
+            ok, msg = _focus_active_browser_and_toggle_video()
+            if ok and act == "pause_video":
+                time.sleep(0.25)
+                if _has_playing_browser_session():
+                    return False, "Tarayıcıdaki video duraklatılamadı."
+            return ok, msg
         return True, control_browser_tab(tab_query, act, return_to_previous=False)
 
     if act in ("switch_tab", "switch", "close_tab", "mute_tab"):
         mapped = "switch" if act == "switch_tab" else act
         return True, control_browser_tab(tab_query, mapped, return_to_previous=False)
 
-    if act == "set_rate":
-        return False, "Oynatma hızı değişimi için Chrome/Brave/Edge'e `pc-core/browser-bridge` eklentisini yükleyin."
+    if act in ("set_rate", "set_volume"):
+        return False, "Bu eylem için Brave/Chrome eklentisinin bağlı olması gerekiyor."
     return False, f"Tarayıcı eylemi için sayfa/eklenti köprüsü gerekli ({act})."
