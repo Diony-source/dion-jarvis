@@ -11,6 +11,7 @@ import httpx
 
 from jarvis_core.input_driver import send_vk_chord
 from jarvis_core.spotify_oauth import REDIRECT_URI, create_pkce_auth_url, exchange_pkce_code, get_valid_access_token, is_spotify_connected
+from jarvis_core.screen_actor import perform_screen_action
 from jarvis_core.spotify_skill import ensure_spotify_front
 from jarvis_core.ui_inspector import score_ui_text_match
 
@@ -68,6 +69,14 @@ def _find_playlist_and_track(client: httpx.Client, token: str, playlist_q: str, 
         sc = score_ui_text_match(playlist_q, str(p.get("name") or ""))
         if sc >= best_ps:
             best_ps, best_pl = sc, p
+    if not best_pl:
+        sr = client.get(f"{_API_BASE}/search", params={"q": playlist_q, "type": "playlist", "limit": 10}, headers=_headers(token))
+        if sr.status_code < 400:
+            for p in (sr.json().get("playlists") or {}).get("items") or []:
+                if isinstance(p, dict) and p.get("id"):
+                    sc = score_ui_text_match(playlist_q, str(p.get("name") or ""))
+                    if sc >= best_ps:
+                        best_ps, best_pl = sc, p
     if not best_pl or not track_q.strip():
         return best_pl, None
     pid = str(best_pl["id"])
@@ -177,10 +186,20 @@ def spotify_api_control(data_dir: Path, client_id: str, action: str, volume_perc
             r = client.put(f"{_API_BASE}/me/player/shuffle", params={**p, "state": st}, headers=_headers(token))
             return (r.status_code < 400, ("Karıştırma açıldı." if act == "shuffle_on" else "Karıştırma / Akıllı Mix kapatıldı.") if r.status_code < 400 else f"Spotify hatası ({r.status_code}).")
         if act == "smart_mix_on":
+            ps = client.get(f"{_API_BASE}/me/player", headers=_headers(token))
+            pdata = ps.json() if ps.status_code == 200 else {}
+            if pdata.get("smart_shuffle"):
+                return True, "Spotify Akıllı Mix zaten açık."
+            if ps.status_code == 200 and not pdata.get("context"):
+                return False, "Şu an tekil bir parça çalıyor; Akıllı Mix yalnızca bir çalma listesi veya Beğenilen Şarkılar açıkken kullanılabilir."
             client.put(f"{_API_BASE}/me/player/shuffle", params={**p, "state": "true"}, headers=_headers(token))
-            ensure_spotify_front(wait_sec=2.0)
-            time.sleep(0.15)
-            send_vk_chord([0x11, 0x53])
+            time.sleep(0.25)
+            win = ensure_spotify_front(wait_sec=2.0)
+            if not win or not win.get("rect"):
+                return False, "Spotify penceresi bulunamadı."
+            rl, rt, rw, rh = win["rect"]
+            perform_screen_action("click", int(rl + rw // 2 - 85), int(rt + rh - 56), context_text="Spotify Smart Shuffle")
+            time.sleep(0.35)
             return True, "Spotify Akıllı Mix moduna geçildi."
         if act in ("repeat_context", "repeat_track", "repeat_off"):
             st = act.split("_", 1)[1]

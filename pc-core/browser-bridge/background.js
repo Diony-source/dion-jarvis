@@ -6,7 +6,9 @@ function foldTr(str) {
   return String(str || "")
     .replace(/[çÇ]/g, "c").replace(/[ğĞ]/g, "g").replace(/[ıİ]/g, "i")
     .replace(/[öÖ]/g, "o").replace(/[şŞ]/g, "s").replace(/[üÜ]/g, "u")
-    .toLowerCase().trim();
+    .toLowerCase()
+    .replace(/\bkiks?\b/g, "kick").replace(/\btwich\b/g, "twitch").replace(/\binsta\b/g, "instagram")
+    .trim();
 }
 
 function connectBridge() {
@@ -42,7 +44,7 @@ async function pushTabSnapshot() {
   } catch (_) {}
 }
 
-async function resolveTargetTab(tabQuery) {
+async function resolveTargetTab(tabQuery, strict = false) {
   const tabs = await chrome.tabs.query({});
   const q = foldTr(tabQuery);
   if (q) {
@@ -57,6 +59,7 @@ async function resolveTargetTab(tabQuery) {
       if (sc > bestScore) { bestScore = sc; best = t; }
     }
     if (best) return best;
+    if (strict) return null;
   }
   const active = tabs.find((t) => t.active && !(t.url || "").startsWith("chrome://"));
   return active || tabs.find((t) => (t.url || "").startsWith("http")) || tabs[0] || null;
@@ -91,8 +94,11 @@ async function handleRpc(msg) {
     return { ok: true, message: `'${targetUrl}' açıldı.` };
   }
 
-  const tab = await resolveTargetTab(msg.tab_query || "");
-  if (!tab || !tab.id) return { ok: false, message: "Uygun tarayıcı sekmesi bulunamadı." };
+  const strictMatch = Boolean((msg.tab_query || "").trim()) && ["close_tab", "mute_tab", "switch_tab"].includes(action);
+  const tab = await resolveTargetTab(msg.tab_query || "", strictMatch);
+  if (!tab || !tab.id) {
+    return { ok: false, message: strictMatch ? `'${msg.tab_query}' ile eşleşen açık sekme bulunamadı.` : "Uygun tarayıcı sekmesi bulunamadı." };
+  }
   if (action === "switch_tab") { await chrome.tabs.update(tab.id, { active: true }); return { ok: true, message: `'${tab.title}' sekmesine geçildi.` }; }
   if (action === "close_tab") { await chrome.tabs.remove(tab.id); return { ok: true, message: `'${tab.title}' sekmesi kapatıldı.` }; }
   if (action === "mute_tab") {
@@ -131,6 +137,13 @@ function runPageAction(action, payload) {
   }
   if (action === "play_video") { if (!v) return { ok: false, message: "Video bulunamadı." }; v.play(); return { ok: true, message: "Video oynatılıyor." }; }
   if (action === "pause_video") { if (!v) return { ok: false, message: "Video bulunamadı." }; v.pause(); return { ok: true, message: "Video duraklatıldı." }; }
+  if (action === "next_short") {
+    const nextBtn = document.querySelector("#navigation-button-down button, button[aria-label*='Next video'], button[aria-label*='Sonraki video']");
+    if (nextBtn) { nextBtn.click(); return { ok: true, message: "Sonraki videoya geçildi." }; }
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true }));
+    window.scrollBy(0, Math.round(window.innerHeight * 0.9));
+    return { ok: true, message: "Sonraki içeriğe kaydırıldı." };
+  }
   if (action === "skip_ad") {
     const btn = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[class*='skip']");
     if (btn) { btn.click(); return { ok: true, message: "Reklam geçildi." }; }

@@ -13,6 +13,7 @@ from typing import Callable
 
 import psutil
 
+from jarvis_core.app_launcher import launch_installed_app
 from jarvis_core.command_guard import CommandGuard
 
 
@@ -51,6 +52,13 @@ class PcExecutor:
         mem = psutil.virtual_memory().percent
         return f"Saat {now}. İşlemci kullanımı yüzde {int(cpu)}, bellek yüzde {int(mem)}."
 
+    def open_new_tab(self, url: str = "https://www.google.com") -> str:
+        target = url.strip() or "https://www.google.com"
+        if not target.startswith(("http://", "https://")):
+            target = f"https://{target}"
+        webbrowser.open_new_tab(target)
+        return f"{target} yeni sekmede açılıyor."
+
     def open_app_or_url(self, target: str) -> str:
         clean = target.strip()
         lower = clean.lower()
@@ -63,19 +71,19 @@ class PcExecutor:
             webbrowser.open_new_tab("https://www.youtube.com")
             return "YouTube yeni sekmede açılıyor."
 
+        ok, msg = launch_installed_app(clean)
+        if ok:
+            return msg
+
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         for key, exe in self.APP_MAP.items():
             if key in lower:
                 try:
-                    subprocess.Popen(exe, shell=True)
+                    subprocess.Popen(exe.split(), shell=False, creationflags=flags)
                     return f"{key.capitalize()} açılıyor."
-                except OSError as exc:
-                    return f"{key} başlatılamadı: {exc}"
-
-        try:
-            subprocess.Popen(["cmd", "/c", "start", "", clean], shell=False)
-            return f"{clean} başlatılıyor."
-        except OSError as exc:
-            return f"{clean} açılamadı: {exc}"
+                except OSError:
+                    continue
+        return msg
 
     def search_user_files(self, query: str) -> str:
         q = query.strip().lower()

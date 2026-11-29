@@ -107,7 +107,7 @@ def test_discord_recipient_title_verification(monkeypatch) -> None:
     monkeypatch.setattr(win_automation, "get_active_window_title", lambda: "@BaşkaBiri - Discord")
     msg_fail = win_automation.send_discord_message("OlmayanKisi", "selamlar")
     assert "doğrulanamadı" in msg_fail.lower()
-    assert typed == [("OlmayanKisi", False)]
+    assert typed == [("OlmayanKisi", False), ("olm", False)]
 
     typed.clear()
     monkeypatch.setattr(win_automation, "get_active_window_title", lambda: "(2) @Ahmet - Discord")

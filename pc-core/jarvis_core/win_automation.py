@@ -8,6 +8,7 @@ import re
 import subprocess
 import time
 from ctypes import wintypes
+from difflib import SequenceMatcher
 from typing import Any
 
 import psutil
@@ -141,6 +142,30 @@ def paste_text(text: str, press_enter: bool = False) -> str:
     return type_unicode_text(text, press_enter=press_enter)
 
 
+_CURRENT_CHAT_CUES = ("acik", "aktif", "active", "current", "open", "mevcut", "su an", "buraya", "bu kanal", "bu kisi", "secili")
+
+
+def _is_current_chat_ref(rec: str) -> bool:
+    folded = _fold_tr(rec)
+    return (not folded) or any(cue in folded for cue in _CURRENT_CHAT_CUES)
+
+
+def _discord_title_matches(rec: str, clean_title: str) -> bool:
+    r_cmp = re.sub(r"[^a-z0-9]", "", _fold_tr(rec))
+    t_cmp = re.sub(r"[^a-z0-9]", "", _fold_tr(clean_title))
+    if not r_cmp or not t_cmp:
+        return False
+    if len(r_cmp) >= 5 and (r_cmp in t_cmp or t_cmp in r_cmp):
+        return True
+    return SequenceMatcher(None, r_cmp, t_cmp).ratio() >= 0.62
+
+
+def _read_clean_discord_title() -> tuple[str, str]:
+    raw = get_active_window_title()
+    clean = re.sub(r"^\(\d+\)\s*", "", re.sub(r"\s*-\s*Discord.*$", "", raw, flags=re.IGNORECASE)).lstrip("@# ").strip()
+    return raw, clean
+
+
 def send_discord_message(recipient: str, message: str) -> str:
     rec, msg = recipient.strip(), message.strip()
     if not msg:
@@ -149,20 +174,28 @@ def send_discord_message(recipient: str, message: str) -> str:
     if not ok:
         return info
     time.sleep(0.40)
-    if _fold_tr(rec) in ("", "acik sohbet", "buraya", "bu kanal"):
+    if _is_current_chat_ref(rec):
+        _, clean_title = _read_clean_discord_title()
         type_unicode_text(msg, press_enter=True)
-        return f"Discord'da açık sohbete '{msg}' mesajı gönderildi."
-    send_vk_chord([0x1B])
-    time.sleep(0.08)
-    send_vk_chord([0x11, 0x4B])
-    time.sleep(0.42)
-    type_unicode_text(rec, press_enter=False)
-    time.sleep(0.55)
-    send_vk_chord([0x0D])
-    time.sleep(0.55)
-    new_title = get_active_window_title()
-    clean_title = re.sub(r"^\(\d+\)\s*", "", re.sub(r"\s*-\s*Discord.*$", "", new_title, flags=re.IGNORECASE)).lstrip("@# ").strip()
-    if score_ui_text_match(rec, clean_title) < 0.52 and _fold_tr(rec) not in _fold_tr(clean_title):
+        return f"Discord'da açık olan '{clean_title or 'aktif'}' sohbetine '{msg}' mesajı gönderildi."
+
+    r_cmp = re.sub(r"[^a-z0-9]", "", _fold_tr(rec))
+    queries = [rec] + ([r_cmp[:3]] if len(r_cmp) >= 3 else [])
+    new_title, clean_title, matched = "", "", False
+    for q_try in queries:
+        send_vk_chord([0x1B])
+        time.sleep(0.08)
+        send_vk_chord([0x11, 0x4B])
+        time.sleep(0.42)
+        type_unicode_text(q_try, press_enter=False)
+        time.sleep(0.55)
+        send_vk_chord([0x0D])
+        time.sleep(0.55)
+        new_title, clean_title = _read_clean_discord_title()
+        if _discord_title_matches(rec, clean_title) or score_ui_text_match(rec, clean_title) >= 0.58:
+            matched = True
+            break
+    if not matched:
         send_vk_chord([0x1B])
         return f"Discord'da '{rec}' adında bir kişi/kanal doğrulanamadı (açık pencere: '{new_title}'); yanlış yere gitmemesi için mesaj gönderilmedi."
     type_unicode_text(msg, press_enter=True)

@@ -139,5 +139,25 @@ class WatcherService:
             return f"Tamam, {int(max(1.0, wait_seconds))} saniye sonra işlemi otomatik yapacağım."
         return "Tamam, video biter bitmez sonraki adıma geçeceğim."
 
+    def start_continuous_scroll(self, direction: str = "down") -> str:
+        with self._lock:
+            self._cancel.set()
+            cancel_ev = threading.Event()
+            self._cancel = cancel_ev
+
+            def _scroll_loop() -> None:
+                _, rect = capture_cursor_monitor(max_width=640)
+                px, py = (rect.map_normalized_point(500, 500) if rect else (960, 540))
+                delta = 150 if direction.strip().lower() == "up" else -150
+                deadline = time.monotonic() + 180.0
+                while time.monotonic() < deadline and not cancel_ev.is_set():
+                    perform_screen_action("scroll", px, py, context_text="Auto scroll", scroll_delta=delta)
+                    if cancel_ev.wait(0.85):
+                        return
+
+            self._thread = threading.Thread(target=_scroll_loop, daemon=True)
+            self._thread.start()
+        return "Yavaş kaydırma başlatıldı; durdurmak için 'Dur' demen yeterli."
+
 
 watcher_service = WatcherService()

@@ -33,13 +33,15 @@ def _extract_json_block(text: str) -> str:
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
     start, end = cleaned.find("{"), cleaned.rfind("}")
+    lb, rb = cleaned.find("["), cleaned.rfind("]")
+    if lb != -1 and rb > lb and (start == -1 or lb < start):
+        return f'{{"actions": {cleaned[lb : rb + 1]}}}'
     return cleaned[start : end + 1] if (start != -1 and end > start) else cleaned
 
 
 def _find_ollama_exe() -> str:
     local_exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
     return str(local_exe) if local_exe.exists() else (shutil.which("ollama") or "")
-
 
 async def ensure_ollama_running(base_url: str = OLLAMA_BASE_URL) -> bool:
     try:
@@ -48,16 +50,13 @@ async def ensure_ollama_running(base_url: str = OLLAMA_BASE_URL) -> bool:
                 return True
     except httpx.HTTPError as exc:
         logger.debug("Ollama not yet responding: %s", exc)
-
     exe = _find_ollama_exe()
     if not exe:
         return False
     try:
         subprocess.Popen([exe, "serve"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError as exc:
-        logger.debug("Failed to launch ollama serve: %s", exc)
+    except OSError:
         return False
-
     for _ in range(12):
         await asyncio.sleep(0.4)
         try:
@@ -139,14 +138,16 @@ async def warm_up_local_brain(cfg: PcConfig) -> None:
 _GROQ_MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
 
 
-async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model: str = "") -> tuple[bool, str]:
+async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model: str = "", proxy_url: str = "") -> tuple[bool, str]:
     models = (model,) if model and model != "llama-3.3-70b-versatile" else _GROQ_MODELS
+    endpoint = proxy_url.strip() or GROQ_CHAT_URL
+    headers = {"Authorization": f"Bearer {api_key.strip()}"} if api_key.strip() else {}
     last_err = "Groq yanıt vermedi."
     for mod in models:
         payload = {"model": mod, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "response_format": {"type": "json_object"}, "temperature": 0.1, "max_tokens": 500}
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(GROQ_CHAT_URL, json=payload, headers={"Authorization": f"Bearer {api_key.strip()}"})
+                resp = await client.post(endpoint, json=payload, headers=headers)
                 if resp.status_code in (404, 429) or resp.status_code >= 500:
                     last_err = f"Groq HTTP {resp.status_code} ({mod})"; continue
                 if resp.status_code >= 400:
@@ -160,15 +161,16 @@ async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model:
 
 
 class LocalFirstBrain:
-    """Routes vision+action reasoning via local Ollama first; uses optional free Groq 70B for fast text planning."""
+    """Routes vision+action reasoning via local Ollama first; uses optional free Groq/proxy for fast text planning."""
 
     def __init__(self, gemini: GeminiService) -> None:
         self.gemini = gemini
 
     async def ask_fast_text_json(self, cfg: PcConfig, sys_prompt: str, user_prompt: str) -> tuple[bool, str]:
         provider = (cfg.ai_provider or "auto").strip().lower()
-        if cfg.groq_api_key.strip() and provider != "local":
-            ok, raw = await call_groq_json(cfg.groq_api_key.strip(), sys_prompt, user_prompt)
+        proxy = str(getattr(cfg, "cloud_proxy_url", "") or "").strip()
+        if (cfg.groq_api_key.strip() or proxy) and provider != "local":
+            ok, raw = await call_groq_json(cfg.groq_api_key.strip(), sys_prompt, user_prompt, proxy_url=proxy)
             if ok:
                 return True, raw
         has_gem = bool(cfg.gemini_api_key.strip() and cfg.gemini_api_key.strip() != "BURAYA_GEMINI_API_KEY_YAZIN")

@@ -30,6 +30,7 @@ class PcConfig:
     gemini_api_key: str = ""
     groq_api_key: str = ""
     spotify_client_id: str = ""
+    cloud_proxy_url: str = ""
     ai_provider: str = "auto"
     ollama_model: str = "qwen3-vl:8b-instruct"
     stt_model: str = "large-v3-turbo"
@@ -83,6 +84,7 @@ class ConfigStore:
                     gemini_api_key=str(raw.get("gemini_api_key", "")).strip(),
                     groq_api_key=str(raw.get("groq_api_key", "")).strip(),
                     spotify_client_id=str(raw.get("spotify_client_id", "")).strip(),
+                    cloud_proxy_url=str(raw.get("cloud_proxy_url", "")).strip(),
                     ai_provider=provider,
                     ollama_model=raw_ollama,
                     stt_model=raw_stt,
@@ -132,6 +134,7 @@ class ConfigStore:
         data["gemini_api_key"] = str(data["gemini_api_key"]).strip()
         data["groq_api_key"] = str(data.get("groq_api_key", "")).strip()
         data["spotify_client_id"] = str(data.get("spotify_client_id", "")).strip()
+        data["cloud_proxy_url"] = str(data.get("cloud_proxy_url", "")).strip()
         if str(data.get("ai_provider", "auto")).strip().lower() not in ("auto", "local", "gemini"):
             data["ai_provider"] = "auto"
         data["ollama_model"] = str(data.get("ollama_model") or "qwen3-vl:8b-instruct").strip() or "qwen3-vl:8b-instruct"
