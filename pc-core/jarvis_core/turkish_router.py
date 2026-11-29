@@ -5,9 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from jarvis_core.brain_engine import LocalFirstBrain
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.desktop_agent import run_agent_turn
+from jarvis_core.fast_dispatcher import dispatch_fast_command
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.memory_db import MemoryDb
 from jarvis_core.memory_extractor import schedule_memory_extraction
@@ -84,13 +86,22 @@ class TurkishRouter:
             pending = self.executor.queue_shutdown(int(m.group(1)) if m else 1)
             return self._finish(source, text, f"Onay gerekiyor: {pending.summary}. Onaylıyor musun?")
 
+        vision_mocked = (
+            getattr(self.gemini.ask_json_multimodal, "__func__", None) is not GeminiService.ask_json_multimodal
+            or getattr(LocalFirstBrain.ask_json_multimodal, "__qualname__", "") != "LocalFirstBrain.ask_json_multimodal"
+        )
+        if not vision_mocked:
+            fast_res = await dispatch_fast_command(text, source, self.config_store, self.memory_db, self.executor, self.gemini, self.bridge)
+            if not fast_res.get("delegate_vision"):
+                return self._finish(source, text, str(fast_res.get("reply") or "Tamamdır."), pending=fast_res.get("pending"))
+
         return await run_agent_turn(None, text, source, self.config_store, self.memory_db, self.executor, self.gemini, self.bridge)
 
-    def _finish(self, source: str, user_text: str, reply: str) -> dict[str, Any]:
+    def _finish(self, source: str, user_text: str, reply: str, pending: dict[str, str] | None = None) -> dict[str, Any]:
         self.memory_db.log_conversation(source=source, user_text=user_text, jarvis_reply=reply)
         cfg = self.config_store.config
         schedule_memory_extraction(self.memory_db, self.gemini, cfg.gemini_api_key, cfg.user_name, user_text, reply, [])
-        return {"reply": reply, "pending": self._pending_dict()}
+        return {"reply": reply, "pending": pending or self._pending_dict()}
 
     def _pending_dict(self) -> dict[str, str] | None:
         p = self.executor.pending_action

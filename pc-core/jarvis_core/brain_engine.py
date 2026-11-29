@@ -165,18 +165,17 @@ class LocalFirstBrain:
 
     async def ask_fast_text_json(self, cfg: PcConfig, sys_prompt: str, user_prompt: str) -> tuple[bool, str]:
         provider = (cfg.ai_provider or "auto").strip().lower()
-        groq_key = cfg.groq_api_key.strip()
-        if groq_key and provider != "local":
-            ok, raw = await call_groq_json(groq_key, sys_prompt, user_prompt)
+        if cfg.groq_api_key.strip() and provider != "local":
+            ok, raw = await call_groq_json(cfg.groq_api_key.strip(), sys_prompt, user_prompt)
             if ok:
                 return True, raw
-            logger.debug("Groq text call fallback to Ollama: %s", raw)
-
-        installed = await list_ollama_models(auto_start=True)
-        model = pick_best_ollama_model(installed, cfg.ollama_model)
-        if model:
-            return await self._call_ollama_chat(model, sys_prompt, user_prompt, monitor_images=None, num_predict=260)
-        return False, "Yerel metin modeli hazır değil."
+        has_gem = bool(cfg.gemini_api_key.strip() and cfg.gemini_api_key.strip() != "BURAYA_GEMINI_API_KEY_YAZIN")
+        if has_gem and provider in ("auto", "gemini"):
+            ok, raw = await self.gemini.ask_json_multimodal(cfg.gemini_api_key, sys_prompt, user_prompt)
+            if ok:
+                return True, raw
+        model = pick_best_ollama_model(await list_ollama_models(auto_start=True), cfg.ollama_model)
+        return await self._call_ollama_chat(model, sys_prompt, user_prompt, num_predict=220, num_ctx=2048) if model else (False, "Yerel metin modeli hazır değil.")
 
     async def ask_json_multimodal(
         self, cfg: PcConfig, sys_prompt: str, prompt: str, wav_bytes: bytes | None = None, monitor_images: list[tuple[int, bytes, Any]] | None = None,
@@ -207,7 +206,7 @@ class LocalFirstBrain:
 
     @staticmethod
     async def _call_ollama_chat(
-        model: str, sys_prompt: str, prompt: str, monitor_images: list[tuple[int, bytes, Any]] | None = None, num_predict: int = 450,
+        model: str, sys_prompt: str, prompt: str, monitor_images: list[tuple[int, bytes, Any]] | None = None, num_predict: int = 450, num_ctx: int = 6144,
     ) -> tuple[bool, str]:
         images_b64: list[str] = []
         screen_notes: list[str] = []
@@ -228,7 +227,7 @@ class LocalFirstBrain:
             "think": False,
             "stream": False,
             "keep_alive": "60m",
-            "options": {"temperature": 0.1, "num_ctx": 6144, "num_predict": num_predict},
+            "options": {"temperature": 0.1, "num_ctx": num_ctx, "num_predict": num_predict},
         }
         try:
             async with httpx.AsyncClient(timeout=40.0) as client:

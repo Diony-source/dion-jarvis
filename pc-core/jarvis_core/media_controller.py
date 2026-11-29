@@ -142,26 +142,31 @@ def play_spotify_track(raw_query: str, auto_click_play: Callable[[str], None] | 
     return f"Spotify'da {canonical} çalınıyor."
 
 
-def play_youtube_video(raw_query: str) -> str:
+def resolve_youtube_video(raw_query: str) -> tuple[str, str]:
     q = clean_media_query(raw_query)
-    if not q:
-        webbrowser.open("https://www.youtube.com")
-        return "YouTube açılıyor."
-    encoded = urllib.parse.quote(q)
-    target_url = f"https://www.youtube.com/results?search_query={encoded}"
+    low = q.translate(str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")).replace("\u0307", "").lower()
+    if any(p in low for p in ("herhangi bir ingilizce", "rastgele ingilizce", "yabanci sarki", "ingilizce muzik", "ingilizce sarki")):
+        q = "The Weeknd Blinding Lights"
+    elif not q:
+        return "https://www.youtube.com", "YouTube"
+    search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(q)}"
     try:
-        resp = httpx.get(
-            target_url,
-            headers={"User-Agent": "Mozilla/5.0"},
-            timeout=4.0,
-        )
+        resp = httpx.get(search_url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9"}, timeout=4.0)
+        m_rich = re.search(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})".*?"title":\{"runs":\[\{"text":"([^"]+)"', resp.text, re.DOTALL)
+        if m_rich:
+            return f"https://www.youtube.com/watch?v={m_rich.group(1)}", m_rich.group(2).encode("utf-8", "ignore").decode("utf-8")
         m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', resp.text)
         if m:
-            target_url = f"https://www.youtube.com/watch?v={m.group(1)}"
+            return f"https://www.youtube.com/watch?v={m.group(1)}", q
     except Exception as exc:
         logger.debug("YouTube videoId lookup skipped: %s", exc)
-    webbrowser.open(target_url)
-    return f"YouTube'da {q} açılıyor."
+    return search_url, q
+
+
+def play_youtube_video(raw_query: str) -> str:
+    url, title = resolve_youtube_video(raw_query)
+    webbrowser.open(url)
+    return "YouTube açılıyor." if title == "YouTube" else f"YouTube'da '{title}' açıldı."
 
 
 def send_media_key(action: str) -> str:

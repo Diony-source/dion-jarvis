@@ -29,6 +29,7 @@ class PcConfig:
     user_name: str = "Dion"
     gemini_api_key: str = ""
     groq_api_key: str = ""
+    spotify_client_id: str = ""
     ai_provider: str = "auto"
     ollama_model: str = "qwen3-vl:8b-instruct"
     stt_model: str = "large-v3-turbo"
@@ -81,6 +82,7 @@ class ConfigStore:
                     user_name=str(raw.get("user_name", "Dion")).strip() or "Dion",
                     gemini_api_key=str(raw.get("gemini_api_key", "")).strip(),
                     groq_api_key=str(raw.get("groq_api_key", "")).strip(),
+                    spotify_client_id=str(raw.get("spotify_client_id", "")).strip(),
                     ai_provider=provider,
                     ollama_model=raw_ollama,
                     stt_model=raw_stt,
@@ -129,6 +131,7 @@ class ConfigStore:
         data["user_name"] = str(data["user_name"]).strip() or "Dion"
         data["gemini_api_key"] = str(data["gemini_api_key"]).strip()
         data["groq_api_key"] = str(data.get("groq_api_key", "")).strip()
+        data["spotify_client_id"] = str(data.get("spotify_client_id", "")).strip()
         if str(data.get("ai_provider", "auto")).strip().lower() not in ("auto", "local", "gemini"):
             data["ai_provider"] = "auto"
         data["ollama_model"] = str(data.get("ollama_model") or "qwen3-vl:8b-instruct").strip() or "qwen3-vl:8b-instruct"
@@ -156,6 +159,9 @@ class ConfigStore:
 
     def masked_groq_key(self) -> str:
         return _mask_secret(self.config.groq_api_key)
+
+    def masked_spotify_id(self) -> str:
+        return _mask_secret(self.config.spotify_client_id)
 
     @staticmethod
     def detect_lan_ip() -> str:

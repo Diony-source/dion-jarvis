@@ -78,6 +78,8 @@ async def _control_media_coro(action: str, seconds: float | None = None, app_hin
             if any(tok in aid for tok in tokens):
                 target = sess
                 break
+        if target is None:
+            return False, f"'{app_hint}' için aktif medya oturumu bulunamadı."
     if target is None:
         target = mgr.get_current_session() or sessions[0]
 
@@ -146,7 +148,7 @@ def control_media(action: str, seconds: float | None = None, app_hint: str = "")
         logger.debug("GSMTC control_media failed: %s", exc)
         msg = f"Medya oturumu hatası: {exc}"
 
-    if action in ("play_pause", "next", "prev", "play", "pause"):
+    if not app_hint.strip() and action in ("play_pause", "next", "prev", "play", "pause"):
         from jarvis_core.media_controller import send_media_key
 
         return True, send_media_key("play_pause" if action in ("play", "pause") else action)
