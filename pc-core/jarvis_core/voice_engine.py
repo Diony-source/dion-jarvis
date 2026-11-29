@@ -29,25 +29,16 @@ class PcVoiceEngine:
     """Handles Push-to-Talk (Ctrl+Alt), 'Jarvis'/'Hey Jarvis' wake modes, and instant TTS barge-in."""
 
     def __init__(self, assets_dir: Path, config_store: ConfigStore, memory_db: MemoryDb, gemini: GeminiService, on_route_command: Callable[[str, str], Awaitable[dict[str, Any]]], on_ui_event: Callable[[dict[str, Any]], None] | None = None) -> None:
-        self.assets_dir = assets_dir
-        self.config_store = config_store
-        self.memory_db = memory_db
-        self.gemini = gemini
-        self.on_route_command = on_route_command
-        self.on_ui_event = on_ui_event
+        self.assets_dir, self.config_store, self.memory_db, self.gemini = assets_dir, config_store, memory_db, gemini
+        self.on_route_command, self.on_ui_event = on_route_command, on_ui_event
         self._loop: asyncio.AbstractEventLoop | None = None
-
         self.tts = TtsPlayer(get_output_device=lambda: self.config_store.config.output_device, on_level=lambda lvl: self._emit({"speak_level": lvl}))
         self.running = False
-        self.status = "Hazır • 'Jarvis' de veya Ctrl+Alt basılı tut"
-        self.phase = "idle"
-        self._wake_stop = threading.Event()
-        self._ptt_active = threading.Event()
-        self._capturing = threading.Event()
+        self.status, self.phase = "Hazır • 'Jarvis' de veya Ctrl+Alt basılı tut", "idle"
+        self._wake_stop, self._ptt_active, self._capturing = threading.Event(), threading.Event(), threading.Event()
         self._busy_lock = threading.Lock()
         self._ptt_chunks: list[np.ndarray] = []
-        self._ptt_rate = 16000
-        self._ptt_thread: threading.Thread | None = None
+        self._ptt_rate, self._ptt_thread = 16000, None
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -78,16 +69,21 @@ class PcVoiceEngine:
         self.status = "Hazır • Ctrl+Alt basılı tut konuş"
         self._emit({"phase": "idle", "status": self.status})
 
-    def start_ptt(self) -> None:
+    def _stop_tts_drain(self) -> None:
+        was_speaking = self.tts.is_speaking
         self.tts.stop_speaking()
+        if was_speaking:
+            time.sleep(0.18)
+
+    def start_ptt(self) -> None:
+        self._stop_tts_drain()
         live_tracker.mark_speech_start()
         if self._ptt_active.is_set():
             return
         self._ptt_chunks = []
         self._ptt_active.set()
         self._capturing.set()
-        self.phase = "listening"
-        self.status = "Dinleniyor..."
+        self.phase, self.status = "listening", "Dinleniyor..."
         self._emit({"phase": "listening", "status": self.status, "transcript": ""})
         self._ptt_thread = threading.Thread(target=self._record_ptt_loop, daemon=True)
         self._ptt_thread.start()
@@ -99,11 +95,10 @@ class PcVoiceEngine:
         self._capturing.clear()
         if self._ptt_thread:
             self._ptt_thread.join(timeout=1.0)
-        chunks, rate = list(self._ptt_chunks), self._ptt_rate
-        threading.Thread(target=self._process_audio_chunks, args=(chunks, rate), daemon=True).start()
+        threading.Thread(target=self._process_audio_chunks, args=(list(self._ptt_chunks), self._ptt_rate), daemon=True).start()
 
     def listen_once_async(self) -> None:
-        self.tts.stop_speaking()
+        self._stop_tts_drain()
         threading.Thread(target=self._vad_capture_and_process, daemon=True).start()
 
     def speak_async(self, text: str) -> None:

@@ -87,7 +87,7 @@ def _read_control_state(ctrl: Any, name: str = "") -> str:
 
 
 def inspect_window_elements(
-    hwnd: int | None = None, max_items: int = 75, time_budget: float = 0.42, include_chrome: bool = False,
+    hwnd: int | None = None, max_items: int = 75, time_budget: float = 0.42, include_chrome: bool = False, max_depth: int = 14,
 ) -> list[dict[str, Any]]:
     """Inspects interactive UI controls + rich states in the target (or foreground) window."""
     results: list[dict[str, Any]] = []
@@ -101,7 +101,7 @@ def inspect_window_elements(
             stack: list[tuple[Any, int]] = [(root, 0)]
             while stack and len(results) < max_items and time.monotonic() < deadline:
                 ctrl, depth = stack.pop(0)
-                if depth > 10:
+                if depth > max_depth:
                     continue
                 ctype = getattr(ctrl, "ControlTypeName", "") or ""
                 short_role = _INTERACTIVE_TYPES.get(ctype) or _SECONDARY_TYPES.get(ctype)
@@ -127,7 +127,7 @@ def inspect_window_elements(
                                     })
                     except Exception as exc:
                         logger.debug("Control rect skipped: %s", exc)
-                if depth < 10 and time.monotonic() < deadline:
+                if depth < max_depth and time.monotonic() < deadline:
                     try:
                         for ch in ctrl.GetChildren()[:45]:
                             stack.append((ch, depth + 1))
@@ -160,18 +160,23 @@ def score_ui_text_match(query: str, candidate_name: str) -> float:
 
 
 def find_best_ui_element_by_text(
-    query: str, hwnd: int | None = None, elements: list[dict[str, Any]] | None = None, min_score: float = 0.58,
+    query: str, hwnd: int | None = None, elements: list[dict[str, Any]] | None = None, min_score: float = 0.62, use_ocr: bool = True,
 ) -> dict[str, Any] | None:
-    pool = elements if elements is not None else inspect_window_elements(hwnd=hwnd, max_items=220, time_budget=0.45)
-    best_el: dict[str, Any] | None = None
-    best_score = min_score
-    for el in pool:
-        name = str(el.get("name") or "")
-        if not name or name == el.get("role"):
-            continue
-        sc = score_ui_text_match(query, name)
-        if sc >= best_score:
-            best_score, best_el = sc, el
+    pool = elements if elements is not None else inspect_window_elements(hwnd=hwnd, max_items=240, time_budget=0.45, max_depth=16)
+    scored = [(score_ui_text_match(query, str(el.get("name") or "")), el) for el in pool if el.get("name") and el.get("name") != el.get("role")]
+    scored = [(sc, el) for sc, el in scored if sc >= min_score]
+    best_score, best_el = (0.0, None)
+    if scored:
+        max_sc = max(sc for sc, _ in scored)
+        top = [(sc, el) for sc, el in scored if sc >= max_sc - 0.04]
+        top.sort(key=lambda pair: (int(pair[1]["x"]), -pair[0]))
+        best_score, best_el = top[0]
+    if use_ocr and (best_el is None or best_score < 0.80):
+        from jarvis_core.screen_ocr import find_text_on_screen_ocr
+
+        ocr_hit = find_text_on_screen_ocr(query, hwnd=hwnd, min_score=max(0.66, min_score))
+        if ocr_hit and (best_el is None or float(ocr_hit.get("score", 0.0)) > best_score):
+            return ocr_hit
     return best_el
 
 

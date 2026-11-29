@@ -136,6 +136,39 @@ class LiveDesktopTracker:
             snap_win = (self._speech_snap or {}).get("last_user_win") or self._last_user_win
             return int(snap_win["hwnd"]) if snap_win and snap_win.get("hwnd") else None
 
+    def update_focused_window(self, hwnd: int) -> None:
+        meta = _read_window_meta(int(hwnd))
+        if not meta or meta.get("process", "").lower() in _OWN_PROCS:
+            return
+        with self._lock:
+            self._last_user_win = meta
+            if self._speech_snap is not None:
+                self._speech_snap["last_user_win"] = dict(meta)
+            if not self._recent_wins or self._recent_wins[0].get("hwnd") != meta.get("hwnd"):
+                self._recent_wins.appendleft(meta)
+
+    def resolve_active_user_hwnd(self) -> int | None:
+        if _USER32:
+            try:
+                fg_hwnd = int(_USER32.GetForegroundWindow())
+                meta = _read_window_meta(fg_hwnd) if fg_hwnd else None
+                if meta and meta.get("process", "").lower() not in _OWN_PROCS and meta.get("title"):
+                    return fg_hwnd
+            except Exception as exc:
+                logger.debug("Live foreground hwnd lookup skipped: %s", exc)
+        return self.last_user_window_hwnd()
+
+    def resolve_target_hwnd(self, step_idx: int, transcript: str, wins: list[dict[str, Any]]) -> int | None:
+        if step_idx == 0:
+            low = transcript.lower()
+            for hint in ("spotify", "discord", "brave", "chrome", "edge"):
+                if hint in low:
+                    m = next((w for w in wins if hint in w.get("process", "").lower() or hint in w.get("title", "").lower()), None)
+                    if m and m.get("hwnd"):
+                        self.update_focused_window(int(m["hwnd"]))
+                        return int(m["hwnd"])
+        return self.resolve_active_user_hwnd()
+
     def get_tabs(self) -> list[str]:
         with self._lock:
             return list(self._tabs) if self._tabs else list_open_browser_tabs()

@@ -65,3 +65,12 @@ def classify_command_intent(transcript: str) -> str:
     if any(cue in folded for cue in _PURE_CHAT_CUES) or re.fullmatch(r"[0-9\s+\-*/=.?]+", folded):
         return "chat"
     return "act"
+
+
+def needs_playing_check(transcript: str) -> bool:
+    low = re.sub(r"\s+", " ", (transcript or "").strip().translate(_TR_FOLD).lower())
+    return (
+        any(k in low for k in ("sarki", "muzik", "parca", "listesi", "playlist"))
+        and any(k in low for k in ("ac", "cal", "oynat", "baslat"))
+        and not any(k in low for k in ("durdur", "duraklat", "kapat"))
+    )

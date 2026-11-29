@@ -15,7 +15,7 @@ from jarvis_core.browser_tabs import control_browser_tab, list_open_browser_tabs
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.expert_personas import build_expert_prompt_addon
 from jarvis_core.gemini_service import GeminiService
-from jarvis_core.intent_planner import classify_command_intent, is_passive_lecture, is_unexecuted_completion_claim
+from jarvis_core.intent_planner import classify_command_intent, is_passive_lecture, is_unexecuted_completion_claim, needs_playing_check
 from jarvis_core.live_tracker import live_tracker
 from jarvis_core.local_stt import transcribe_wav_bytes
 from jarvis_core.media_session import format_media_sessions_summary, get_active_media_sessions
@@ -87,9 +87,9 @@ def _build_agent_prompt(
         "Örnekler:\n"
         '1) Medya [DURAKLATILDI/ÇALMIYOR] iken "Şu müziği başlat": {"steps":[{"tool":"media_control","action":"play","app_hint":"spotify"}],"need_reobserve":false,"reply":"Müziği başlattım."}\n'
         '2) "YouTube shorts oynatmaya devam et": {"steps":[{"tool":"browser_action","action":"play_video","tab_query":"YouTube"}],"need_reobserve":false,"reply":"Video devam ediyor."}\n'
-        '3) "Spotify\'da Neon Beast listesinde Mike Gasoline oynat": Adım1 {"steps":[{"tool":"focus_window","query":"spotify"},{"tool":"click_ui_text","text":"Neon Beast","button":"left"}],"need_reobserve":true,"reply":""} -> Adım2 {"steps":[{"tool":"click_ui_text","text":"Mike Gasoline","button":"double"}],"need_reobserve":false,"reply":"Şarkıyı başlattım."}\n'
+        '3) "Spotify\'da Neon Beast listesinde My Gasoline aç" (Neon Beats soldaysa): {"steps":[{"tool":"focus_window","query":"spotify"},{"tool":"click_ui_text","text":"Neon Beast","button":"left"}],"need_reobserve":true,"reply":""} -> Liste açılınca Adım2: {"steps":[{"tool":"click_ui_text","text":"My Gasoline","button":"double"}],"need_reobserve":true,"reply":""}\n'
         '4) "Discord\'da açık sohbete selam millet diye yazıp yolla" ([8] Input "... mesaj gönder"): {"steps":[{"tool":"click_element","id":8,"button":"left"},{"tool":"type_text","text":"selam millet","press_enter":true}],"need_reobserve":false,"reply":"Mesajı gönderdim."}\n'
-        "Kurallar: ASLA araç çalıştırmadan 'zaten oynatılıyor/tamamlandı' veya 'tıklamanız yeterli' deme. `reply` kısa 1-2 Türkçe cümle olsun.\n"
+        "Kurallar: ASLA araç çalıştırmadan 'zaten oynatılıyor/tamamlandı' veya 'tıklamanız yeterli' deme. Yeni liste/sekme/menü açan tıklamadan sonra AYNI `steps` dizisine ikinci tıklama YAZMA; `need_reobserve`:true ve `reply`:\"\" dön.\n"
         f"Aktif Pencere: {active_win or '-'}\nAçık Pencereler: {wins_text or '-'}\n"
         f"Tarayıcı Sekmeleri: {tabs_text or '-'}\nMedya Durumu: {media_text}\nUI Öğeleri: {elements_text}"
         f"{truth_block}{skill_block}{mem_block}{obs_block}"
@@ -124,17 +124,14 @@ async def run_agent_turn(
         _emit_progress({"phase": "thinking", "status": "Adım 1: Planlanıyor...", "transcript": transcript, "step_detail": "Planlanıyor..."})
 
     observations, actions_log, executed_tools = [], [], []
-    point_px, pending, reply, facts_saved, verified_success = None, None, "", False, False
+    point_px, pending, reply, last_error_msg, batch_ok, facts_saved, verified_success = None, None, "", "", True, False, False
     zoom_override: tuple[int, bytes, MonitorRect] | None = None
     brain = LocalFirstBrain(gemini)
     gemini_mocked = getattr(gemini.ask_json_multimodal, "__func__", None) is not GeminiService.ask_json_multimodal
     intent_mode = classify_command_intent(transcript)
     if transcript:
         apply_user_feedback_if_negative(memory_db, transcript)
-
-    def _web_fn(q: str, tr: str) -> str:
-        return live_web_lookup(q, user_transcript=tr) if "user_transcript" in inspect.signature(live_web_lookup).parameters else live_web_lookup(q)
-
+    _web_fn = lambda q, tr: live_web_lookup(q, user_transcript=tr) if "user_transcript" in inspect.signature(live_web_lookup).parameters else live_web_lookup(q)
     hooks = {"send_discord_message": send_discord_message, "control_browser_tab": control_browser_tab, "live_web_lookup": _web_fn}
     prev_sig = ""
 
@@ -142,22 +139,18 @@ async def run_agent_turn(
         if step_idx > 0:
             _emit_progress({"phase": "thinking", "status": f"Adım {step_idx + 1}: Kontrol ediliyor...", "transcript": transcript, "step_detail": (actions_log[-1][:70] if actions_log else "Kontrol ediliyor...")})
         wins = list_open_windows()
-        elements = inspect_window_elements(hwnd=live_tracker.last_user_window_hwnd(), max_items=75)
+        elements = inspect_window_elements(hwnd=live_tracker.resolve_target_hwnd(step_idx, transcript, wins), max_items=75)
         el_map = {int(e["id"]): e for e in elements}
         monitors = [zoom_override] if zoom_override else _select_monitors(cfg.screen_vision_enabled, step_idx, transcript, bool(wav_bytes), wins, elements)
-        zoom_override = None
-        mon_map = {idx: rect for idx, _, rect in monitors}
+        zoom_override, mon_map = None, {idx: rect for idx, _, rect in monitors}
         wins_text = " | ".join(f"[Ekran {w.get('monitor', 1)}] {w['process']}: {w['title'][:50]}" for w in wins[:12])
         tabs_text = " | ".join((live_tracker.get_tabs() or list_open_browser_tabs())[:20])
-        active_win = get_active_window_title()
-        media_text = format_media_sessions_summary(get_active_media_sessions())
-
+        active_win, media_text = get_active_window_title(), format_media_sessions_summary(get_active_media_sessions())
         telemetry = live_tracker.build_telemetry_block(bridge.is_phone_connected(), bridge.connected_devices(), mon_map)
         truth = verify_text_truth(transcript)
         sys_prompt = _build_agent_prompt(
-            cfg.user_name, memory_db.build_context_summary(transcript),
-            get_relevant_skills_prompt(memory_db, transcript, wins), build_expert_prompt_addon(transcript, active_win),
-            telemetry, truth.correction if truth.is_false_claim else "",
+            cfg.user_name, memory_db.build_context_summary(transcript), get_relevant_skills_prompt(memory_db, transcript, wins),
+            build_expert_prompt_addon(transcript, active_win), telemetry, truth.correction if truth.is_false_claim else "",
             wins_text, tabs_text, format_elements_for_prompt(elements), media_text, active_win, observations,
         )
         if step_idx == 0:
@@ -165,21 +158,15 @@ async def run_agent_turn(
         elif not actions_log:
             user_msg = f"HATA: \"{transcript}\" komutu için henüz HİÇBİR araç çalıştırmadın (`steps` boştu)! 'Zaten çalıyor / tamamlandı' varsayımı YASAK. Şimdi hedefi uygulayacak somut aracı `steps` dizisine yaz!"
         else:
-            user_msg = (
-                f"Kullanıcının ilk komutu: \"{transcript}\"\n"
-                f"Şimdiye kadar uygulanan adımlar ({len(actions_log)}): {' ; '.join(actions_log[-4:])}\n"
-                "Güncel ekrana ve Medya durumuna bak: İstenen işlem GERÇEKTEN gerçekleştiyse `steps: []` dön; bitmediyse SADECE sıradaki eksik adımı yaz."
-            )
+            user_msg = f"Kullanıcının ilk komutu: \"{transcript}\"\nŞimdiye kadar uygulanan adımlar ({len(actions_log)}): {' ; '.join(actions_log[-4:])}\nGüncel ekrana ve Medya durumuna bak: İstenen işlem GERÇEKTEN gerçekleştiyse `steps: []` dön; bitmediyse SADECE sıradaki eksik adımı yaz."
         pass_wav = wav_bytes if (step_idx == 0 and not transcript) else None
         ok, raw = await (gemini.ask_json_multimodal(cfg.gemini_api_key, sys_prompt, user_msg, pass_wav, monitor_images=monitors) if gemini_mocked else brain.ask_json_multimodal(cfg, sys_prompt, user_msg, wav_bytes=pass_wav, monitor_images=monitors))
         if not ok:
-            reply = raw
-            break
+            reply = raw; break
         try:
             obj = json.loads(raw)
         except ValueError:
-            reply = raw
-            break
+            reply = raw; break
 
         if step_idx == 0 and not transcript and obj.get("transcript"):
             transcript = str(obj["transcript"]).strip()
@@ -191,11 +178,9 @@ async def run_agent_turn(
                 memory_db.upsert_facts(safe_facts)
                 facts_saved = True
 
-        steps = _dedup_steps(obj.get("steps") or [])
-        reply = str(obj.get("reply") or "").strip() or reply
-
+        steps, cand_reply = _dedup_steps(obj.get("steps") or []), str(obj.get("reply") or "").strip()
         if not steps and not gemini_mocked and intent_mode == "act" and not executed_tools and step_idx < 2:
-            if is_passive_lecture(reply) or is_unexecuted_completion_claim(reply) or step_idx == 0:
+            if is_passive_lecture(cand_reply) or is_unexecuted_completion_claim(cand_reply) or step_idx == 0:
                 observations.append("- UYARI: `steps` boş döndü. Araç çalıştırmadan 'zaten çalınıyor / tamamlandı' veya 'tıklamalısınız' demek YASAK! Somut aracı `steps` içine koy.")
                 continue
         if steps and len(steps) == 1:
@@ -204,36 +189,54 @@ async def run_agent_turn(
                 break
             prev_sig = cur_sig
 
-        step_msgs, force_reobs, before_sig, gui_touched = [], False, (capture_state_signature() if steps else {}), False
-        for st in steps:
+        step_msgs, force_reobs, before_sig, gui_touched, batch_ok = [], False, (capture_state_signature() if steps else {}), False, True
+        for idx_s, st in enumerate(steps):
             tool_name = str(st.get("tool", ""))
             executed_tools.append(tool_name)
             res = await execute_agent_step(st, transcript, mon_map, el_map, executor, memory_db, bridge, source, hooks)
+            ok_step = bool(res.get("ok", True))
             force_reobs = force_reobs or bool(res["reobs"])
-            verified_success = verified_success or bool(res.get("ui_changed"))
+            verified_success = verified_success or (ok_step and bool(res.get("ui_changed")))
             if tool_name in ("click_element", "click_ui_text", "hover_inspect", "click_screen", "drag_screen", "scroll_screen", "type_text", "press_hotkey", "play_spotify", "focus_window"):
                 gui_touched = True
             actions_log.append(f"{tool_name}: {res['msg']}")
             observations.append(f"- {tool_name} sonucu: {res['msg']}")
             if res["msg"]:
                 step_msgs.append(res["msg"])
-            point_px = res["point_px"] or point_px
-            pending = res["pending"] or pending
-            zoom_override = res["zoom"] or zoom_override
+            point_px, pending, zoom_override = res["point_px"] or point_px, res["pending"] or pending, res["zoom"] or zoom_override
+            if not ok_step:
+                batch_ok, last_error_msg, force_reobs = False, res["msg"], True
+                break
+            last_error_msg = ""
+            if tool_name in ("click_ui_text", "click_element", "click_screen") and idx_s + 1 < len(steps):
+                if str(steps[idx_s + 1].get("tool", "")).lower() not in ("type_text", "press_hotkey"):
+                    force_reobs = True; time.sleep(0.35); break
 
         if gui_touched:
             time.sleep(0.32)
             changed, diff_msg = format_state_diff(before_sig, capture_state_signature())
-            verified_success = verified_success or changed
+            verified_success = verified_success or (batch_ok and changed)
             observations.append(f"- Durum Farkı: {diff_msg}")
 
-        if not (bool(obj.get("need_reobserve")) or force_reobs) or not steps:
-            if step_msgs and len(steps) == 1 and not force_reobs and steps[0].get("tool") in ("send_discord_message", "browser_tab", "clear_notes", "pc_shutdown_confirm", "pc_shell_confirm", "phone_command", "media_control", "browser_action", "watch_and_act", "open_app_or_url"):
+        will_reobs = bool(obj.get("need_reobserve")) or force_reobs
+        if not gemini_mocked and needs_playing_check(transcript) and (not steps or not will_reobs):
+            if not any(s.get("status") == "playing" for s in get_active_media_sessions()) and step_idx < MAX_STEPS - 2:
+                observations.append("- DOĞRULAMA: Medya Durumu hâlâ ÇALMIYOR! Şarkı başlamadı; listedeki şarkıya button='double' ile tıkla veya oynat.")
+                continue
+
+        if not will_reobs or not steps:
+            if batch_ok and cand_reply:
+                reply = cand_reply
+            if step_msgs and len(steps) == 1 and batch_ok and not force_reobs and steps[0].get("tool") in ("send_discord_message", "browser_tab", "clear_notes", "pc_shutdown_confirm", "pc_shell_confirm", "phone_command", "media_control", "browser_action", "watch_and_act", "open_app_or_url"):
                 reply = " ".join(step_msgs)
             break
 
-    if not gemini_mocked and intent_mode == "act" and not executed_tools and is_unexecuted_completion_claim(reply):
+    if last_error_msg and (not executed_tools or not batch_ok):
+        reply = f"İşlem tamamlanamadı: {last_error_msg}"
+    elif not gemini_mocked and intent_mode == "act" and not executed_tools and is_unexecuted_completion_claim(reply):
         reply = "İstenen eylem için uygun ekran öğesi veya medya oturumu tetiklenemedi."
+    elif not gemini_mocked and needs_playing_check(transcript) and not any(s.get("status") == "playing" for s in get_active_media_sessions()) and is_unexecuted_completion_claim(reply):
+        reply = last_error_msg or "İstenen liste/ekran kontrol edildi ancak medya oynatması henüz başlamadı."
     if len(executed_tools) >= 2 and verified_success:
         record_trajectory(memory_db, get_active_window_title() or "Desktop", transcript, executed_tools, succeeded=True)
     if transcript:

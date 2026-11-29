@@ -93,6 +93,12 @@ def _bring_to_front(hwnd: int) -> None:
         _USER32.ShowWindow(hwnd, _SW_RESTORE)
     send_vk_chord([0x12])
     _USER32.SetForegroundWindow(hwnd)
+    try:
+        from jarvis_core.live_tracker import live_tracker
+
+        live_tracker.update_focused_window(int(hwnd))
+    except Exception as exc:
+        logger.debug("Live tracker focus update skipped: %s", exc)
 
 
 def focus_window(query: str) -> tuple[bool, str]:

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ logger = logging.getLogger("jarvis.brain")
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 _PREFERRED_VISION_TAGS = ("qwen3-vl:8b-instruct", "qwen3-vl", "qwen2.5vl", "qwen2.5-vl", "gemma3", "llama3.2-vision", "minicpm-v")
+_TAGS_CACHE: tuple[float, list[str]] = (0.0, [])
 
 
 def _extract_json_block(text: str) -> str:
@@ -68,11 +70,18 @@ async def ensure_ollama_running(base_url: str = OLLAMA_BASE_URL) -> bool:
 
 
 async def list_ollama_models(base_url: str = OLLAMA_BASE_URL, auto_start: bool = True) -> list[str]:
+    global _TAGS_CACHE
+    now = time.monotonic()
+    if now - _TAGS_CACHE[0] < 60.0 and _TAGS_CACHE[1]:
+        return list(_TAGS_CACHE[1])
     try:
         async with httpx.AsyncClient(timeout=1.2) as client:
             resp = await client.get(f"{base_url}/api/tags")
             if resp.status_code == 200:
-                return [str(m.get("name", "")).strip() for m in (resp.json().get("models") or []) if m.get("name")]
+                models = [str(m.get("name", "")).strip() for m in (resp.json().get("models") or []) if m.get("name")]
+                if models:
+                    _TAGS_CACHE = (time.monotonic(), models)
+                return models
     except httpx.HTTPError as exc:
         logger.debug("Initial Ollama tags probe skipped: %s", exc)
 
@@ -81,7 +90,10 @@ async def list_ollama_models(base_url: str = OLLAMA_BASE_URL, auto_start: bool =
             async with httpx.AsyncClient(timeout=1.5) as client:
                 resp = await client.get(f"{base_url}/api/tags")
                 if resp.status_code == 200:
-                    return [str(m.get("name", "")).strip() for m in (resp.json().get("models") or []) if m.get("name")]
+                    models = [str(m.get("name", "")).strip() for m in (resp.json().get("models") or []) if m.get("name")]
+                    if models:
+                        _TAGS_CACHE = (time.monotonic(), models)
+                    return models
         except httpx.HTTPError as exc:
             logger.debug("Post-start Ollama tags probe failed: %s", exc)
     return []
@@ -230,4 +242,6 @@ class LocalFirstBrain:
                 json.loads(extracted)
                 return True, extracted
         except (httpx.HTTPError, ValueError) as exc:
+            global _TAGS_CACHE
+            _TAGS_CACHE = (0.0, [])
             return False, f"Ollama hatası: {type(exc).__name__}: {exc}"
