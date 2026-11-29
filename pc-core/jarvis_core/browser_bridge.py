@@ -61,26 +61,26 @@ class BrowserBridgeHub:
             if fut and not fut.done():
                 fut.set_result(data)
 
-    async def call_rpc(
-        self, action: str, tab_query: str = "", seconds: float | None = None,
-        rate: float | None = None, target_text: str = "", timeout: float = 3.0,
-    ) -> tuple[bool, str]:
+    async def call_rpc_raw(self, payload: dict[str, Any], timeout: float = 6.0) -> dict[str, Any]:
         if self._socket is None:
-            return False, "Tarayıcı eklenti köprüsü bağlı değil."
+            return {"ok": False, "message": "Tarayıcı eklenti köprüsü bağlı değil."}
         rid = uuid.uuid4().hex[:12]
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[rid] = fut
         try:
-            await self._socket.send_text(json.dumps({
-                "type": "browser_rpc", "request_id": rid, "action": action,
-                "tab_query": tab_query, "seconds": seconds, "rate": rate, "target_text": target_text,
-            }))
-            res = await asyncio.wait_for(fut, timeout=timeout)
-            return bool(res.get("ok")), str(res.get("message") or "")
+            await self._socket.send_text(json.dumps({"type": "browser_rpc", "request_id": rid, **payload}))
+            return await asyncio.wait_for(fut, timeout=timeout)
         except (asyncio.TimeoutError, Exception) as exc:
             self._pending.pop(rid, None)
-            return False, f"Tarayıcı RPC hatası: {exc}"
+            return {"ok": False, "message": f"Tarayıcı RPC hatası: {exc}"}
+
+    async def call_rpc(
+        self, action: str, tab_query: str = "", seconds: float | None = None,
+        rate: float | None = None, target_text: str = "", timeout: float = 5.0, **extra: Any,
+    ) -> tuple[bool, str]:
+        res = await self.call_rpc_raw({"action": action, "tab_query": tab_query, "seconds": seconds, "rate": rate, "target_text": target_text, **extra}, timeout=timeout)
+        return bool(res.get("ok")), str(res.get("message") or "")
 
 
 browser_bridge = BrowserBridgeHub()
@@ -130,12 +130,12 @@ async def execute_browser_action(
             return True, msg
 
     if act == "seek_video" and seconds is not None:
+        if tab_query:
+            control_browser_tab(tab_query, "switch", return_to_previous=False)
+            time.sleep(0.28)
         ok, msg = control_media("seek_to", seconds=seconds, app_hint="chrome|brave|edge|firefox|opera")
         if ok:
             return True, msg
-        if tab_query:
-            control_browser_tab(tab_query, "switch", return_to_previous=False)
-            time.sleep(0.25)
         return _try_slider_seek(float(seconds))
 
     if act in ("pause_video", "play_video", "toggle_video"):

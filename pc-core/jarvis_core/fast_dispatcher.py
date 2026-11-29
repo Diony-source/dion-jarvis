@@ -19,6 +19,7 @@ from jarvis_core.pc_executor import PcExecutor
 from jarvis_core.spotify_api import is_spotify_connected, spotify_api_control, spotify_api_play
 from jarvis_core.spotify_skill import ensure_spotify_front
 from jarvis_core.watcher_service import watcher_service
+from jarvis_core.web_dom_agent import run_web_dom_agent
 from jarvis_core.web_research import live_web_lookup
 from jarvis_core.win_automation import send_discord_message
 
@@ -35,7 +36,8 @@ _FAST_SYS_PROMPT = (
     '- spotify_play: {"query":"şarkı veya sanatçı","playlist":"çalma listesi adı (yoksa boş)","radio":false} (playlist veya şarkı/radyo aç)\n'
     '- spotify_control: {"action":"play|pause|next|prev|shuffle_on|shuffle_off|smart_mix_on|smart_mix_off|repeat_context|repeat_track|repeat_off|volume","volume_percent":50}\n'
     '- youtube_play: {"query":"somut video/şarkı araması"} (ÖNEMLİ: "herhangi bir İngilizce şarkı" denirse args.query içine gerçek popüler İngilizce şarkı yaz, örn "The Weeknd Blinding Lights")\n'
-    '- browser_control: {"action":"pause_video|play_video|seek_video|set_rate|switch_tab|close_tab|open_new_tab","tab_query":"YouTube","seconds":120,"rate":1.5,"url":"https://www.youtube.com"}\n'
+    '- browser_control: {"action":"pause_video|play_video|seek_video|set_rate|skip_ad|switch_tab|close_tab|mute_tab|open_new_tab","tab_query":"sekme/video adı (örn Mabel Matiz veya YouTube)","seconds":135,"rate":1.5,"url":""}\n'
+    '- web_dom_agent: {"goal":"yapılacak tam web görevi","start_url":"https://x.com (gerekliyse)","tab_query":"sekme ipucu"} (Twitter/X beğeni-retweet, sitede buton tıklama, form/üye olma, yorum yazma gibi çok adımlı web işlemleri)\n'
     '- daily_briefing: {} ("günlük raporumu ver / gün özeti / durum raporu")\n'
     '- discord_send: {"recipient":"kişi veya kanal","message":"mesaj"} / open_app_or_url: {"target":"uygulama veya url"}\n'
     '- web_lookup: {"query":"güncel arama"} / watch_and_act: {"condition":"media_ended|delay_seconds","wait_seconds":15,"then_tool":"scroll_screen"}\n'
@@ -142,6 +144,12 @@ async def dispatch_fast_command(
             seconds=(float(sec) if sec is not None else None),
             rate=(float(rate) if rate is not None else None),
             target_text=str(args.get("target_text") or ""),
+        )
+        return {"reply": msg}
+
+    if tool == "web_dom_agent":
+        _, msg = await run_web_dom_agent(
+            str(args.get("goal") or text), str(args.get("start_url") or ""), str(args.get("tab_query") or ""), cfg, gemini,
         )
         return {"reply": msg}
 

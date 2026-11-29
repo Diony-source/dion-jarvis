@@ -136,25 +136,27 @@ async def warm_up_local_brain(cfg: PcConfig) -> None:
         logger.debug("Local brain warm-up skipped: %s", exc)
 
 
-async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model: str = "llama-3.3-70b-versatile") -> tuple[bool, str]:
-    payload = {
-        "model": model,
-        "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
-        "response_format": {"type": "json_object"},
-        "temperature": 0.1,
-        "max_tokens": 450,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
-            resp = await client.post(GROQ_CHAT_URL, json=payload, headers={"Authorization": f"Bearer {api_key.strip()}"})
-            if resp.status_code >= 400:
-                return False, f"Groq HTTP {resp.status_code}: {resp.text[:160]}"
-            content = str((resp.json().get("choices") or [{}])[0].get("message", {}).get("content", "")).strip()
-            extracted = _extract_json_block(content)
-            json.loads(extracted)
-            return True, extracted
-    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
-        return False, f"Groq hatası: {type(exc).__name__}: {exc}"
+_GROQ_MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+
+
+async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model: str = "") -> tuple[bool, str]:
+    models = (model,) if model and model != "llama-3.3-70b-versatile" else _GROQ_MODELS
+    last_err = "Groq yanıt vermedi."
+    for mod in models:
+        payload = {"model": mod, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "response_format": {"type": "json_object"}, "temperature": 0.1, "max_tokens": 500}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(GROQ_CHAT_URL, json=payload, headers={"Authorization": f"Bearer {api_key.strip()}"})
+                if resp.status_code in (404, 429) or resp.status_code >= 500:
+                    last_err = f"Groq HTTP {resp.status_code} ({mod})"; continue
+                if resp.status_code >= 400:
+                    return False, f"Groq HTTP {resp.status_code}: {resp.text[:160]}"
+                extracted = _extract_json_block(str((resp.json().get("choices") or [{}])[0].get("message", {}).get("content", "")).strip())
+                json.loads(extracted)
+                return True, extracted
+        except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+            last_err = f"Groq hatası: {type(exc).__name__}: {exc}"
+    return False, last_err
 
 
 class LocalFirstBrain:

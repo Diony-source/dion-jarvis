@@ -14,7 +14,8 @@ import psutil
 
 from jarvis_core.browser_tabs import control_browser_tab
 from jarvis_core.input_driver import send_vk_chord, type_unicode_text
-from jarvis_core.ui_inspector import get_monitor_index_for_point
+from jarvis_core.screen_actor import get_active_window_title
+from jarvis_core.ui_inspector import get_monitor_index_for_point, score_ui_text_match
 
 logger = logging.getLogger("jarvis.winauto")
 
@@ -142,12 +143,15 @@ def paste_text(text: str, press_enter: bool = False) -> str:
 
 def send_discord_message(recipient: str, message: str) -> str:
     rec, msg = recipient.strip(), message.strip()
-    if not rec or not msg:
-        return "Discord için hem alıcı hem mesaj metni gerekli."
+    if not msg:
+        return "Discord için mesaj metni gerekli."
     ok, info = focus_window("discord")
     if not ok:
         return info
     time.sleep(0.40)
+    if _fold_tr(rec) in ("", "acik sohbet", "buraya", "bu kanal"):
+        type_unicode_text(msg, press_enter=True)
+        return f"Discord'da açık sohbete '{msg}' mesajı gönderildi."
     send_vk_chord([0x1B])
     time.sleep(0.08)
     send_vk_chord([0x11, 0x4B])
@@ -155,9 +159,14 @@ def send_discord_message(recipient: str, message: str) -> str:
     type_unicode_text(rec, press_enter=False)
     time.sleep(0.55)
     send_vk_chord([0x0D])
-    time.sleep(0.50)
+    time.sleep(0.55)
+    new_title = get_active_window_title()
+    clean_title = re.sub(r"^\(\d+\)\s*", "", re.sub(r"\s*-\s*Discord.*$", "", new_title, flags=re.IGNORECASE)).lstrip("@# ").strip()
+    if score_ui_text_match(rec, clean_title) < 0.52 and _fold_tr(rec) not in _fold_tr(clean_title):
+        send_vk_chord([0x1B])
+        return f"Discord'da '{rec}' adında bir kişi/kanal doğrulanamadı (açık pencere: '{new_title}'); yanlış yere gitmemesi için mesaj gönderilmedi."
     type_unicode_text(msg, press_enter=True)
-    return f"Discord'da {rec} kişisine '{msg}' mesajını gönderdim."
+    return f"Discord'da '{clean_title}' sohbetine '{msg}' mesajı gönderildi."
 
 
 __all__ = ["list_open_windows", "focus_window", "press_hotkey", "paste_text", "send_discord_message", "control_browser_tab"]
