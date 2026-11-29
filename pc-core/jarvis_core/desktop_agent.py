@@ -1,4 +1,4 @@
-"""Universal 8-step ReAct desktop agent: GPU STT, progress ledger, loop breaker & state-diff verification."""
+"""Universal 8-step ReAct desktop agent: GPU STT, zero-hallucination prompt, fuzzy UI & state-diff loop."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from jarvis_core.browser_tabs import control_browser_tab, list_open_browser_tabs
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.expert_personas import build_expert_prompt_addon
 from jarvis_core.gemini_service import GeminiService
-from jarvis_core.intent_planner import build_goal_plan, is_passive_lecture
+from jarvis_core.intent_planner import classify_command_intent, is_passive_lecture, is_unexecuted_completion_claim
 from jarvis_core.live_tracker import live_tracker
 from jarvis_core.local_stt import transcribe_wav_bytes
 from jarvis_core.media_session import format_media_sessions_summary, get_active_media_sessions
@@ -65,39 +65,33 @@ def _select_monitors(cfg_vision: bool, step_idx: int, transcript: str, has_audio
 def _build_agent_prompt(
     user_name: str, context: str, skills_ctx: str, expert_ctx: str, telemetry: str,
     truth_note: str, wins_text: str, tabs_text: str, elements_text: str, media_text: str,
-    active_win: str, observations: list[str], goal_plan: dict[str, Any] | None = None,
+    active_win: str, observations: list[str],
 ) -> str:
     obs_block = ("\n\nÖnceki Adım Gözlemleri:\n" + "\n".join(observations)) if observations else ""
     mem_block = f"\n\nİkinci Beyin (Hafıza):\n{context}" if context else ""
     skill_block = f"\n\n{skills_ctx}" if skills_ctx else ""
     truth_block = f"\n\nUYARI ({truth_note})" if truth_note else ""
-    plan_block = ""
-    if goal_plan and goal_plan.get("goal"):
-        typed = f"\nYAZILACAK SAF METİN: {goal_plan['text_to_type']}" if goal_plan.get("text_to_type") else ""
-        plan_block = f"\nNET HEDEF ({goal_plan['mode']}): {goal_plan['goal']}{typed}\nBİTİŞ KOŞULU: {goal_plan['done_check']}"
     return (
-        f"Sen {user_name} adlı kullanıcının Windows PC ve telefonunu yöneten evrensel Türkçe ajan Jarvis'sin.\n"
-        f"{telemetry}\n{expert_ctx}{plan_block}\n"
+        f"Sen {user_name} adlı kullanıcının Windows PC'sini doğrudan kontrol eden Türkçe masaüstü ajanı Jarvis'sin.\n"
+        f"{telemetry}\n{expert_ctx}\n"
         'SADECE şu JSON şemasında dön: {"transcript":"","steps":[],"need_reobserve":false,"remember_facts":[],"reply":""}\n'
-        "Evrensel Araçlar (`steps`):\n"
-        '- {"tool":"click_element","id":12,"button":"left|double|right|hover"} / {"tool":"hover_inspect","id":12}\n'
-        '- {"tool":"click_screen","monitor":1,"x_norm":500,"y_norm":300,"button":"left|double|right|hover"}\n'
-        '- {"tool":"drag_screen","monitor":1,"x_norm":200,"y_norm":800,"end_x_norm":500,"end_y_norm":800}\n'
-        '- {"tool":"scroll_screen","monitor":1,"x_norm":500,"y_norm":500,"direction":"down|up","amount":420}\n'
-        '- {"tool":"crop_zoom","monitor":1,"x_norm":500,"y_norm":500}\n'
+        "Araçlar (`steps`):\n"
+        '- {"tool":"click_element","id":12,"button":"left|double|right|hover"} / {"tool":"click_ui_text","text":"Neon Beast","button":"left|double"} / {"tool":"hover_inspect","id":12}\n'
+        '- {"tool":"click_screen","monitor":1,"x_norm":500,"y_norm":300,"button":"left|double"} / {"tool":"scroll_screen","monitor":1,"x_norm":500,"y_norm":500,"direction":"down|up","amount":420}\n'
         '- {"tool":"type_text","text":"metin","press_enter":true,"clear_first":false} / {"tool":"press_hotkey","keys":["ctrl","f"]}\n'
         '- {"tool":"focus_window","query":"pencere"} / {"tool":"open_app_or_url","target":"uygulama veya url"}\n'
         '- {"tool":"media_control","action":"play|pause|play_pause|next|prev|seek_to|seek_relative","seconds":200,"app_hint":""}\n'
         '- {"tool":"browser_action","action":"seek_video|set_rate|play_video|pause_video|skip_ad|click_text|switch_tab|close_tab|mute_tab","tab_query":"","seconds":200,"rate":1.5,"target_text":""}\n'
         '- {"tool":"watch_and_act","condition":"media_ended|delay_seconds","wait_seconds":15,"then_tool":"scroll_screen","then_args":{"direction":"down"}}\n'
-        '- {"tool":"web_lookup","query":"arama"} / {"tool":"phone_command","utterance":"komut"} / {"tool":"save_note","content":""} / {"tool":"clear_notes"} / {"tool":"save_task","title":""}\n'
-        "Kurallar:\n"
-        "1) ASLA 'tıklamanız yeterli / basmalısınız' diye akıl verme; doğrudan eylem aracını çalıştır.\n"
-        "2) Yeni sekme/URL açma için `open_app_or_url` (ör. 'https://www.youtube.com') kullan ve ekstra iş yoksa `need_reobserve:false` ile tek adımda bitir.\n"
-        "3) Çok adımlı işlerde (Karıştır/Akıllı Mix, Sign In->Kayıt Ol, klasör->şarkı) TEK hamle yap, yeni durumu [id] durumundan kontrol et. Önceki adımlarda hedef ZATEN tamamlandıysa tekrar tıklama, `steps:[]` dön.\n"
-        "4) 'Video bitince geç' emrinde `watch_and_act` kullan; YAZILACAK SAF METİN varsa yalnızca onu `type_text` ile yaz; `reply` markdown/emoji içermeyen 1-2 cümle olsun.\n"
+        '- {"tool":"web_lookup","query":"arama"} / {"tool":"save_note","content":""} / {"tool":"clear_notes"} / {"tool":"save_task","title":""}\n'
+        "Örnekler:\n"
+        '1) Medya [DURAKLATILDI/ÇALMIYOR] iken "Şu müziği başlat": {"steps":[{"tool":"media_control","action":"play","app_hint":"spotify"}],"need_reobserve":false,"reply":"Müziği başlattım."}\n'
+        '2) "YouTube shorts oynatmaya devam et": {"steps":[{"tool":"browser_action","action":"play_video","tab_query":"YouTube"}],"need_reobserve":false,"reply":"Video devam ediyor."}\n'
+        '3) "Spotify\'da Neon Beast listesinde Mike Gasoline oynat": Adım1 {"steps":[{"tool":"focus_window","query":"spotify"},{"tool":"click_ui_text","text":"Neon Beast","button":"left"}],"need_reobserve":true,"reply":""} -> Adım2 {"steps":[{"tool":"click_ui_text","text":"Mike Gasoline","button":"double"}],"need_reobserve":false,"reply":"Şarkıyı başlattım."}\n'
+        '4) "Discord\'da açık sohbete selam millet diye yazıp yolla" ([8] Input "... mesaj gönder"): {"steps":[{"tool":"click_element","id":8,"button":"left"},{"tool":"type_text","text":"selam millet","press_enter":true}],"need_reobserve":false,"reply":"Mesajı gönderdim."}\n'
+        "Kurallar: ASLA araç çalıştırmadan 'zaten oynatılıyor/tamamlandı' veya 'tıklamanız yeterli' deme. `reply` kısa 1-2 Türkçe cümle olsun.\n"
         f"Aktif Pencere: {active_win or '-'}\nAçık Pencereler: {wins_text or '-'}\n"
-        f"Tarayıcı Sekmeleri: {tabs_text or '-'}\nMedya: {media_text}\nUI Öğeleri: {elements_text}"
+        f"Tarayıcı Sekmeleri: {tabs_text or '-'}\nMedya Durumu: {media_text}\nUI Öğeleri: {elements_text}"
         f"{truth_block}{skill_block}{mem_block}{obs_block}"
     )
 
@@ -134,6 +128,7 @@ async def run_agent_turn(
     zoom_override: tuple[int, bytes, MonitorRect] | None = None
     brain = LocalFirstBrain(gemini)
     gemini_mocked = getattr(gemini.ask_json_multimodal, "__func__", None) is not GeminiService.ask_json_multimodal
+    intent_mode = classify_command_intent(transcript)
     if transcript:
         apply_user_feedback_if_negative(memory_db, transcript)
 
@@ -141,13 +136,13 @@ async def run_agent_turn(
         return live_web_lookup(q, user_transcript=tr) if "user_transcript" in inspect.signature(live_web_lookup).parameters else live_web_lookup(q)
 
     hooks = {"send_discord_message": send_discord_message, "control_browser_tab": control_browser_tab, "live_web_lookup": _web_fn}
-    goal_plan, prev_sig = None, ""
+    prev_sig = ""
 
     for step_idx in range(MAX_STEPS):
         if step_idx > 0:
             _emit_progress({"phase": "thinking", "status": f"Adım {step_idx + 1}: Kontrol ediliyor...", "transcript": transcript, "step_detail": (actions_log[-1][:70] if actions_log else "Kontrol ediliyor...")})
         wins = list_open_windows()
-        elements = inspect_window_elements(hwnd=live_tracker.last_user_window_hwnd(), max_items=45)
+        elements = inspect_window_elements(hwnd=live_tracker.last_user_window_hwnd(), max_items=75)
         el_map = {int(e["id"]): e for e in elements}
         monitors = [zoom_override] if zoom_override else _select_monitors(cfg.screen_vision_enabled, step_idx, transcript, bool(wav_bytes), wins, elements)
         zoom_override = None
@@ -157,31 +152,26 @@ async def run_agent_turn(
         active_win = get_active_window_title()
         media_text = format_media_sessions_summary(get_active_media_sessions())
 
-        if step_idx == 0 and not gemini_mocked and transcript:
-            goal_plan = await build_goal_plan(cfg, brain, transcript, active_win, wins_text, tabs_text, media_text)
-
         telemetry = live_tracker.build_telemetry_block(bridge.is_phone_connected(), bridge.connected_devices(), mon_map)
         truth = verify_text_truth(transcript)
         sys_prompt = _build_agent_prompt(
             cfg.user_name, memory_db.build_context_summary(transcript),
             get_relevant_skills_prompt(memory_db, transcript, wins), build_expert_prompt_addon(transcript, active_win),
             telemetry, truth.correction if truth.is_false_claim else "",
-            wins_text, tabs_text, format_elements_for_prompt(elements), media_text, active_win, observations, goal_plan,
+            wins_text, tabs_text, format_elements_for_prompt(elements), media_text, active_win, observations,
         )
         if step_idx == 0:
             user_msg = transcript or "Ses kaydını dinle, ekranı incele ve JSON döndür."
+        elif not actions_log:
+            user_msg = f"HATA: \"{transcript}\" komutu için henüz HİÇBİR araç çalıştırmadın (`steps` boştu)! 'Zaten çalıyor / tamamlandı' varsayımı YASAK. Şimdi hedefi uygulayacak somut aracı `steps` dizisine yaz!"
         else:
             user_msg = (
                 f"Kullanıcının ilk komutu: \"{transcript}\"\n"
                 f"Şimdiye kadar uygulanan adımlar ({len(actions_log)}): {' ; '.join(actions_log[-4:])}\n"
-                "Önceki Adım Gözlemleri ve güncel ekrana bak: Hedef ZATEN tamamlandıysa `steps: []` ve `need_reobserve: false` döndürüp kısa sonucu `reply` yaz; "
-                "bitmediyse SADECE sıradaki eksik adımı yaz, aynı adımı tekrarlama."
+                "Güncel ekrana ve Medya durumuna bak: İstenen işlem GERÇEKTEN gerçekleştiyse `steps: []` dön; bitmediyse SADECE sıradaki eksik adımı yaz."
             )
         pass_wav = wav_bytes if (step_idx == 0 and not transcript) else None
-        if gemini_mocked:
-            ok, raw = await gemini.ask_json_multimodal(cfg.gemini_api_key, sys_prompt, user_msg, pass_wav, monitor_images=monitors)
-        else:
-            ok, raw = await brain.ask_json_multimodal(cfg, sys_prompt, user_msg, wav_bytes=pass_wav, monitor_images=monitors)
+        ok, raw = await (gemini.ask_json_multimodal(cfg.gemini_api_key, sys_prompt, user_msg, pass_wav, monitor_images=monitors) if gemini_mocked else brain.ask_json_multimodal(cfg, sys_prompt, user_msg, wav_bytes=pass_wav, monitor_images=monitors))
         if not ok:
             reply = raw
             break
@@ -193,6 +183,7 @@ async def run_agent_turn(
 
         if step_idx == 0 and not transcript and obj.get("transcript"):
             transcript = str(obj["transcript"]).strip()
+            intent_mode = classify_command_intent(transcript)
             apply_user_feedback_if_negative(memory_db, transcript)
         if isinstance(obj.get("remember_facts"), list) and obj["remember_facts"]:
             safe_facts = sanitize_candidate_facts(obj["remember_facts"], user_text=transcript)
@@ -203,13 +194,13 @@ async def run_agent_turn(
         steps = _dedup_steps(obj.get("steps") or [])
         reply = str(obj.get("reply") or "").strip() or reply
 
-        if not steps and goal_plan and goal_plan.get("mode") in ("act", "watch") and step_idx < 2 and (is_passive_lecture(reply) or step_idx == 0):
-            observations.append("- UYARI: `steps` boş döndü. Tarif etmek YASAK! Somut aracı şimdi `steps` içine koy.")
-            continue
+        if not steps and not gemini_mocked and intent_mode == "act" and not executed_tools and step_idx < 2:
+            if is_passive_lecture(reply) or is_unexecuted_completion_claim(reply) or step_idx == 0:
+                observations.append("- UYARI: `steps` boş döndü. Araç çalıştırmadan 'zaten çalınıyor / tamamlandı' veya 'tıklamalısınız' demek YASAK! Somut aracı `steps` içine koy.")
+                continue
         if steps and len(steps) == 1:
             cur_sig = _step_signature(steps[0], el_map)
             if cur_sig == prev_sig and step_idx > 0:
-                logger.info("Loop breaker stopped repeated unchanged step: %s", cur_sig)
                 break
             prev_sig = cur_sig
 
@@ -220,7 +211,7 @@ async def run_agent_turn(
             res = await execute_agent_step(st, transcript, mon_map, el_map, executor, memory_db, bridge, source, hooks)
             force_reobs = force_reobs or bool(res["reobs"])
             verified_success = verified_success or bool(res.get("ui_changed"))
-            if tool_name in ("click_element", "hover_inspect", "click_screen", "drag_screen", "scroll_screen", "type_text", "press_hotkey", "play_spotify", "focus_window"):
+            if tool_name in ("click_element", "click_ui_text", "hover_inspect", "click_screen", "drag_screen", "scroll_screen", "type_text", "press_hotkey", "play_spotify", "focus_window"):
                 gui_touched = True
             actions_log.append(f"{tool_name}: {res['msg']}")
             observations.append(f"- {tool_name} sonucu: {res['msg']}")
@@ -241,6 +232,8 @@ async def run_agent_turn(
                 reply = " ".join(step_msgs)
             break
 
+    if not gemini_mocked and intent_mode == "act" and not executed_tools and is_unexecuted_completion_claim(reply):
+        reply = "İstenen eylem için uygun ekran öğesi veya medya oturumu tetiklenemedi."
     if len(executed_tools) >= 2 and verified_success:
         record_trajectory(memory_db, get_active_window_title() or "Desktop", transcript, executed_tools, succeeded=True)
     if transcript:

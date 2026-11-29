@@ -1,4 +1,4 @@
-"""Local browser WebSocket bridge (/ws/browser) with GSMTC + slider fallback for universal web/video control."""
+"""Local browser WebSocket bridge (/ws/browser) with smart GSMTC & active-window video playback."""
 
 from __future__ import annotations
 
@@ -11,13 +11,14 @@ from typing import Any
 
 from fastapi import WebSocket
 
-from jarvis_core.browser_tabs import control_browser_tab
+from jarvis_core.browser_tabs import control_browser_tab, list_open_browser_tabs
 from jarvis_core.input_driver import send_vk_chord
 from jarvis_core.media_session import control_media, get_active_media_sessions
 from jarvis_core.screen_actor import perform_screen_action
 from jarvis_core.ui_inspector import inspect_window_elements
 
 logger = logging.getLogger("jarvis.browser_bridge")
+_GENERIC_VIDEO_QUERIES = {"", "youtube", "youtube shorts", "shorts", "video", "reels", "google", "tarayici"}
 
 
 class BrowserBridgeHub:
@@ -61,13 +62,8 @@ class BrowserBridgeHub:
                 fut.set_result(data)
 
     async def call_rpc(
-        self,
-        action: str,
-        tab_query: str = "",
-        seconds: float | None = None,
-        rate: float | None = None,
-        target_text: str = "",
-        timeout: float = 3.0,
+        self, action: str, tab_query: str = "", seconds: float | None = None,
+        rate: float | None = None, target_text: str = "", timeout: float = 3.0,
     ) -> tuple[bool, str]:
         if self._socket is None:
             return False, "Tarayıcı eklenti köprüsü bağlı değil."
@@ -77,13 +73,8 @@ class BrowserBridgeHub:
         self._pending[rid] = fut
         try:
             await self._socket.send_text(json.dumps({
-                "type": "browser_rpc",
-                "request_id": rid,
-                "action": action,
-                "tab_query": tab_query,
-                "seconds": seconds,
-                "rate": rate,
-                "target_text": target_text,
+                "type": "browser_rpc", "request_id": rid, "action": action,
+                "tab_query": tab_query, "seconds": seconds, "rate": rate, "target_text": target_text,
             }))
             res = await asyncio.wait_for(fut, timeout=timeout)
             return bool(res.get("ok")), str(res.get("message") or "")
@@ -96,17 +87,15 @@ browser_bridge = BrowserBridgeHub()
 
 
 def _try_slider_seek(seconds: float) -> tuple[bool, str]:
-    elements = inspect_window_elements(max_items=50, time_budget=0.35)
+    elements = inspect_window_elements(max_items=55, time_budget=0.35)
     sessions = get_active_media_sessions()
     dur = next((s["duration_sec"] for s in sessions if s.get("duration_sec", 0) > 0), 0.0)
     sliders = [el for el in elements if el.get("role") == "Slider" and el["rect"][2] >= 180]
     if sliders and dur > 0:
         sl = max(sliders, key=lambda s: s["rect"][2])
         left, _, width, _ = sl["rect"]
-        ratio = max(0.01, min(0.99, float(seconds) / float(dur)))
-        px = int(left + round(width * ratio))
-        py = int(sl["y"])
-        ok, _ = perform_screen_action("click", px, py, context_text="YouTube video slider")
+        px = int(left + round(width * max(0.01, min(0.99, float(seconds) / float(dur)))))
+        ok, _ = perform_screen_action("click", px, int(sl["y"]), context_text="YouTube video slider")
         if ok:
             mm, ss = divmod(int(seconds), 60)
             return True, f"Video çubuğu {mm}:{ss:02d} konumuna tıklandı."
@@ -117,12 +106,22 @@ def _try_slider_seek(seconds: float) -> tuple[bool, str]:
     return False, "Video süresi belirlenemediği için tarayıcıda konum sarılamadı."
 
 
+def _focus_active_browser_and_toggle_video() -> tuple[bool, str]:
+    from jarvis_core.win_automation import _bring_to_front, list_open_windows
+
+    browsers = ("brave.exe", "chrome.exe", "msedge.exe", "opera.exe", "vivaldi.exe", "firefox.exe")
+    bwin = next((w for w in list_open_windows() if w["process"].lower() in browsers), None)
+    if not bwin:
+        return False, "Açık tarayıcı penceresi bulunamadı."
+    _bring_to_front(bwin["hwnd"])
+    time.sleep(0.22)
+    send_vk_chord([0x4B])  # 'K' toggles HTML5 YouTube/Shorts playback without opening Ctrl+Shift+A
+    return True, f"'{bwin['title'][:45]}' penceresinde video kontrol edildi."
+
+
 async def execute_browser_action(
-    action: str,
-    tab_query: str = "",
-    seconds: float | None = None,
-    rate: float | None = None,
-    target_text: str = "",
+    action: str, tab_query: str = "", seconds: float | None = None,
+    rate: float | None = None, target_text: str = "",
 ) -> tuple[bool, str]:
     act = action.strip().lower()
     if browser_bridge.is_connected():
@@ -140,10 +139,17 @@ async def execute_browser_action(
         return _try_slider_seek(float(seconds))
 
     if act in ("pause_video", "play_video", "toggle_video"):
-        if not tab_query:
-            ok, msg = control_media("pause" if act == "pause_video" else "play", app_hint="chrome|brave|edge|firefox")
-            if ok:
-                return True, msg
+        q_low = tab_query.strip().lower()
+        sessions = get_active_media_sessions()
+        browser_sess = next((s for s in sessions if any(b in s.get("app", "").lower() for b in ("brave", "chrome", "edge", "firefox", "opera"))), None)
+        if browser_sess:
+            st = browser_sess.get("status", "")
+            if (act == "play_video" and st == "paused") or (act == "pause_video" and st == "playing"):
+                ok, msg = control_media("play" if act == "play_video" else "pause", app_hint="brave|chrome|edge|firefox|opera")
+                if ok:
+                    return True, msg
+        if q_low in _GENERIC_VIDEO_QUERIES or not any(q_low in t.lower() for t in list_open_browser_tabs()):
+            return _focus_active_browser_and_toggle_video()
         return True, control_browser_tab(tab_query, act, return_to_previous=False)
 
     if act in ("switch_tab", "switch", "close_tab", "mute_tab"):
@@ -152,5 +158,4 @@ async def execute_browser_action(
 
     if act == "set_rate":
         return False, "Oynatma hızı değişimi için Chrome/Brave/Edge'e `pc-core/browser-bridge` eklentisini yükleyin."
-
     return False, f"Tarayıcı eylemi için sayfa/eklenti köprüsü gerekli ({act})."

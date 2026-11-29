@@ -39,6 +39,7 @@ class PcConfig:
     pair_pin: str = ""
     wake_word_threshold: float = 0.18
     pc_voice_enabled: bool = True
+    phone_bridge_enabled: bool = False
     input_device: int | None = None
     output_device: int | None = None
     orb_size: str = "normal"
@@ -90,6 +91,7 @@ class ConfigStore:
                     pair_pin=pin,
                     wake_word_threshold=float(raw.get("wake_word_threshold", 0.18)),
                     pc_voice_enabled=bool(raw.get("pc_voice_enabled", True)),
+                    phone_bridge_enabled=bool(raw.get("phone_bridge_enabled", False)),
                     input_device=raw.get("input_device"),
                     output_device=raw.get("output_device"),
                     orb_size=str(raw.get("orb_size", "normal")) if raw.get("orb_size") in ("normal", "small", "mini") else "normal",

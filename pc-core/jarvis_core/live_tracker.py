@@ -159,13 +159,12 @@ class LiveDesktopTracker:
                     norm_str = f"Ekran {idx} MOUSE[{nx},{ny}]"
                     break
 
-        phone_str = f"BAĞLI ({', '.join(devices) or 'aktif'})" if phone_connected else "ÇEVRİMDIŞI (Telefondan eşleştirilmemiş veya kapalı)"
         hov_str = f"{hov.get('process', '')}: {str(hov.get('title', ''))[:40]}" if hov else "-"
         fg_str = f"{fg.get('process', '')}: {str(fg.get('title', ''))[:40]}" if fg else "-"
-        lines = [
-            f"Telefon Köprüsü: {phone_str}",
-            f"Canlı Fare & Odak: {norm_str} | İmlecin Üstündeki Pencere: {hov_str} | Kullanıcı Son Odağı (Ekran {mon_num}): {fg_str}",
-        ]
+        lines: list[str] = []
+        if phone_connected:
+            lines.append(f"Telefon Köprüsü: BAĞLI ({', '.join(devices) or 'aktif'})")
+        lines.append(f"Canlı Fare & Odak: {norm_str} | İmlecin Üstündeki Pencere: {hov_str} | Kullanıcı Son Odağı (Ekran {mon_num}): {fg_str}")
         if recent:
             lines.append("Son Kullanılan Pencereler: " + " -> ".join(recent))
         return "\n".join(lines)

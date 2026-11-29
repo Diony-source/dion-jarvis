@@ -13,11 +13,12 @@ from jarvis_core.memory_db import MemoryDb
 from jarvis_core.memory_extractor import schedule_memory_extraction
 from jarvis_core.pc_executor import PcExecutor
 from jarvis_core.truth_guard import verify_text_truth
+from jarvis_core.watcher_service import watcher_service
 
 
 def _fold_tr(text: str) -> str:
     tr_map = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")
-    return re.sub(r"\s+", " ", text.strip().translate(tr_map).lower())
+    return re.sub(r"\s+", " ", text.strip().translate(tr_map).lower()).strip(" .,!?;:\"'")
 
 
 class TurkishRouter:
@@ -44,6 +45,10 @@ class TurkishRouter:
                 return self._finish(source, text, self.executor.confirm_pending())
             if folded in {"iptal", "hayir", "vazgec", "iptal et"}:
                 return self._finish(source, text, self.executor.cancel_pending())
+
+        if folded in {"dur", "sus", "bekle", "iptal", "durdur", "vazgec", "bekciyi iptal et"}:
+            watcher_service.cancel_watch()
+            return self._finish(source, text, "Durdum.")
 
         if folded.startswith("not al ") or folded.startswith("not ekle "):
             body = re.sub(r"^(not al|not ekle)\s*[:,-]?\s*", "", text, flags=re.IGNORECASE).strip()

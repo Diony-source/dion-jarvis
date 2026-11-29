@@ -1,10 +1,12 @@
-"""In-process Windows UIAutomation tree inspector, rich control states, tooltip probe & depth-10 tab scanner."""
+"""In-process Windows UIA inspector, rich states, fuzzy UI text matching & depth-10 tab scanner."""
 
 from __future__ import annotations
 
 import ctypes
 import logging
+import re
 import time
+from difflib import SequenceMatcher
 from typing import Any
 
 import mss
@@ -13,24 +15,23 @@ import uiautomation as auto
 logger = logging.getLogger("jarvis.ui_inspector")
 
 _INTERACTIVE_TYPES = {
-    "ButtonControl": "Button",
-    "ListItemControl": "ListItem",
-    "TreeItemControl": "TreeItem",
-    "TabItemControl": "Tab",
-    "EditControl": "Input",
-    "SliderControl": "Slider",
-    "ComboBoxControl": "ComboBox",
-    "MenuItemControl": "MenuItem",
-    "CheckBoxControl": "CheckBox",
-    "RadioButtonControl": "Radio",
-    "HyperlinkControl": "Link",
+    "ButtonControl": "Button", "ListItemControl": "ListItem", "TreeItemControl": "TreeItem",
+    "TabItemControl": "Tab", "EditControl": "Input", "SliderControl": "Slider",
+    "ComboBoxControl": "ComboBox", "MenuItemControl": "MenuItem", "CheckBoxControl": "CheckBox",
+    "RadioButtonControl": "Radio", "HyperlinkControl": "Link",
 }
 _SECONDARY_TYPES = {"TextControl": "Text", "CustomControl": "Item", "ImageControl": "Icon"}
 _BROWSER_TITLE_KEYS = ("brave", "chrome", "edge", "firefox", "opera", "vivaldi", "youtube")
 _BROWSER_CLASSES = ("Chrome_WidgetWin_1", "MozillaWindowClass")
 _NON_BROWSER_TITLES = ("spotify", "discord", "visual studio code", "antigravity", "slack", "obsidian")
+_NOISY_CHROME = {"simge durumuna küçült", "ekranı kapla", "önceki boyut", "kapat", "sistem", "minimize", "maximize", "close"}
 _TOGGLE_LABELS = {0: "Durum:Kapalı", 1: "Durum:Açık", 2: "Durum:Karışık/Özel"}
 _EXPAND_LABELS = {0: "Klasör:Kapalı", 1: "Klasör:Açık"}
+_TR_MAP = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")
+
+
+def _fold_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9\s]", " ", text.strip().translate(_TR_MAP).lower()).strip()
 
 
 def get_monitor_index_for_point(x: int, y: int) -> int:
@@ -46,58 +47,52 @@ def get_monitor_index_for_point(x: int, y: int) -> int:
 
 def _read_control_state(ctrl: Any, name: str = "") -> str:
     parts: list[str] = []
-    try:
-        tp = ctrl.GetPattern(auto.PatternId.TogglePattern)
-        if tp:
-            parts.append(_TOGGLE_LABELS.get(int(tp.ToggleState), f"Toggle:{tp.ToggleState}"))
-    except Exception as exc:
-        logger.debug("TogglePattern read skipped: %s", exc)
-    try:
-        ep = ctrl.GetPattern(auto.PatternId.ExpandCollapsePattern)
-        if ep and int(ep.ExpandCollapseState) in _EXPAND_LABELS:
-            parts.append(_EXPAND_LABELS[int(ep.ExpandCollapseState)])
-    except Exception as exc:
-        logger.debug("ExpandCollapsePattern read skipped: %s", exc)
+    for pid, attr, labels in (
+        (auto.PatternId.TogglePattern, "ToggleState", _TOGGLE_LABELS),
+        (auto.PatternId.ExpandCollapsePattern, "ExpandCollapseState", _EXPAND_LABELS),
+    ):
+        try:
+            pat = ctrl.GetPattern(pid)
+            if pat is not None and int(getattr(pat, attr)) in labels:
+                parts.append(labels[int(getattr(pat, attr))])
+        except Exception as exc:
+            logger.debug("Pattern %s skipped: %s", attr, exc)
     try:
         sp = ctrl.GetPattern(auto.PatternId.SelectionItemPattern)
         if sp and bool(sp.IsSelected):
             parts.append("Seçili")
     except Exception as exc:
-        logger.debug("SelectionItemPattern read skipped: %s", exc)
+        logger.debug("SelectionItemPattern skipped: %s", exc)
     try:
         vp = ctrl.GetPattern(auto.PatternId.ValuePattern)
         if vp and str(vp.Value or "").strip():
             parts.append(str(vp.Value).strip()[:35])
     except Exception as exc:
-        logger.debug("ValuePattern read skipped: %s", exc)
+        logger.debug("ValuePattern skipped: %s", exc)
     try:
         rv = ctrl.GetPattern(auto.PatternId.RangeValuePattern)
         if rv and rv.Maximum > rv.Minimum:
             pct = int(round((rv.Value - rv.Minimum) * 100.0 / (rv.Maximum - rv.Minimum)))
             parts.append(f"{pct}% ({int(rv.Value)}/{int(rv.Maximum)})")
     except Exception as exc:
-        logger.debug("RangeValuePattern read skipped: %s", exc)
-
+        logger.debug("RangeValuePattern skipped: %s", exc)
     for attr in ("HelpText", "ItemStatus"):
         try:
             hint = str(getattr(ctrl, attr, "") or "").strip()
             if hint and hint.lower() != name.strip().lower() and hint[:30] not in " | ".join(parts):
                 parts.append(f"İpucu:{hint[:45]}")
         except Exception as exc:
-            logger.debug("Attr %s read skipped: %s", attr, exc)
+            logger.debug("Attr %s skipped: %s", attr, exc)
     return " | ".join(parts)[:90]
 
 
 def inspect_window_elements(
-    hwnd: int | None = None,
-    max_items: int = 45,
-    time_budget: float = 0.40,
+    hwnd: int | None = None, max_items: int = 75, time_budget: float = 0.42, include_chrome: bool = False,
 ) -> list[dict[str, Any]]:
     """Inspects interactive UI controls + rich states in the target (or foreground) window."""
     results: list[dict[str, Any]] = []
     seen_buckets: set[tuple[int, int, str]] = set()
     deadline = time.monotonic() + max(0.08, time_budget)
-
     try:
         with auto.UIAutomationInitializerInThread():
             root = auto.ControlFromHandle(hwnd) if hwnd else auto.GetForegroundControl()
@@ -106,14 +101,13 @@ def inspect_window_elements(
             stack: list[tuple[Any, int]] = [(root, 0)]
             while stack and len(results) < max_items and time.monotonic() < deadline:
                 ctrl, depth = stack.pop(0)
-                if depth > 9:
+                if depth > 10:
                     continue
                 ctype = getattr(ctrl, "ControlTypeName", "") or ""
                 short_role = _INTERACTIVE_TYPES.get(ctype) or _SECONDARY_TYPES.get(ctype)
                 name = str(getattr(ctrl, "Name", "") or "").strip()
                 is_primary = ctype in _INTERACTIVE_TYPES
-
-                if short_role and (is_primary or (name and depth >= 3)):
+                if short_role and (is_primary or (name and depth >= 3)) and (include_chrome or name.lower() not in _NOISY_CHROME):
                     try:
                         rect = ctrl.BoundingRectangle
                         w, h = int(rect.width()), int(rect.height())
@@ -133,8 +127,7 @@ def inspect_window_elements(
                                     })
                     except Exception as exc:
                         logger.debug("Control rect skipped: %s", exc)
-
-                if depth < 9 and time.monotonic() < deadline:
+                if depth < 10 and time.monotonic() < deadline:
                     try:
                         for ch in ctrl.GetChildren()[:45]:
                             stack.append((ch, depth + 1))
@@ -145,8 +138,44 @@ def inspect_window_elements(
     return results
 
 
+def score_ui_text_match(query: str, candidate_name: str) -> float:
+    q = _fold_text(query)
+    c = _fold_text(candidate_name)
+    if not q or not c:
+        return 0.0
+    if q == c:
+        return 1.0
+    if q in c:
+        return 0.92
+    q_words = q.split()
+    c_words = c.split()
+    best = SequenceMatcher(None, q, c).ratio()
+    if c_words and q_words:
+        win = len(q_words)
+        for i in range(max(1, len(c_words) - win + 1)):
+            sub = " ".join(c_words[i : i + win])
+            best = max(best, SequenceMatcher(None, q, sub).ratio())
+        best = max(best, SequenceMatcher(None, q.replace(" ", ""), c[: len(q) + 6].replace(" ", "")).ratio())
+    return best
+
+
+def find_best_ui_element_by_text(
+    query: str, hwnd: int | None = None, elements: list[dict[str, Any]] | None = None, min_score: float = 0.58,
+) -> dict[str, Any] | None:
+    pool = elements if elements is not None else inspect_window_elements(hwnd=hwnd, max_items=220, time_budget=0.45)
+    best_el: dict[str, Any] | None = None
+    best_score = min_score
+    for el in pool:
+        name = str(el.get("name") or "")
+        if not name or name == el.get("role"):
+            continue
+        sc = score_ui_text_match(query, name)
+        if sc >= best_score:
+            best_score, best_el = sc, el
+    return best_el
+
+
 def inspect_hovered_tooltip(x: int, y: int) -> str:
-    """Moves cursor to (x,y), waits for tooltip, and reads control + tooltip state."""
     user32 = getattr(ctypes, "windll", None) and ctypes.windll.user32
     if user32:
         user32.SetCursorPos(int(x), int(y))
@@ -159,8 +188,7 @@ def inspect_hovered_tooltip(x: int, y: int) -> str:
                 cname = str(getattr(ctrl, "Name", "") or "").strip()
                 cstate = _read_control_state(ctrl, cname)
                 notes.append(f"Öğe: '{cname[:60]}'" + (f" [{cstate}]" if cstate else ""))
-            desktop = auto.GetRootControl()
-            for ch in desktop.GetChildren()[:25]:
+            for ch in auto.GetRootControl().GetChildren()[:25]:
                 if getattr(ch, "ControlTypeName", "") == "ToolTipControl":
                     tname = str(getattr(ch, "Name", "") or "").strip()
                     if tname:
@@ -170,7 +198,7 @@ def inspect_hovered_tooltip(x: int, y: int) -> str:
     return " | ".join(notes) or "İpucu veya durum metni okunamadı."
 
 
-def format_elements_for_prompt(elements: list[dict[str, Any]], limit: int = 35) -> str:
+def format_elements_for_prompt(elements: list[dict[str, Any]], limit: int = 50) -> str:
     if not elements:
         return "-"
     parts: list[str] = []
@@ -181,7 +209,6 @@ def format_elements_for_prompt(elements: list[dict[str, Any]], limit: int = 35) 
 
 
 def list_browser_tabs_fast(time_budget: float = 0.45) -> list[str]:
-    """Lists open browser TabItem titles in-process via UIA COM (depth <= 10)."""
     tabs: list[str] = []
     seen: set[str] = set()
     deadline = time.monotonic() + max(0.10, time_budget)
@@ -190,8 +217,7 @@ def list_browser_tabs_fast(time_budget: float = 0.45) -> list[str]:
             for win in auto.GetRootControl().GetChildren():
                 if time.monotonic() >= deadline:
                     break
-                wname = str(getattr(win, "Name", "") or "")
-                cname = str(getattr(win, "ClassName", "") or "")
+                wname, cname = str(getattr(win, "Name", "") or ""), str(getattr(win, "ClassName", "") or "")
                 low = wname.lower()
                 if any(skip in low for skip in _NON_BROWSER_TITLES):
                     continue

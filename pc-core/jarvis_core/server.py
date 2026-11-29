@@ -77,7 +77,8 @@ async def lifespan(_: FastAPI):
     if config_store.config.pc_voice_enabled:
         voice_engine.start(loop)
     live_tracker.start()
-    pair_relay.start(loop)
+    if config_store.config.phone_bridge_enabled:
+        pair_relay.start(loop)
     asyncio.create_task(warm_up_local_brain(config_store.config))
     yield
     watcher_service.cancel_watch()
@@ -87,7 +88,7 @@ async def lifespan(_: FastAPI):
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.19.1-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.20.0-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
 app.include_router(create_ota_router(PC_CORE_ROOT.parent))

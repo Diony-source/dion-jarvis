@@ -10,6 +10,16 @@ from typing import Any
 
 logger = logging.getLogger("jarvis.media_session")
 
+_STATUS_MAP = {0: "closed", 1: "opened", 2: "changing", 3: "stopped", 4: "playing", 5: "paused"}
+_TR_STATUS = {"playing": "OYNATILIYOR", "paused": "DURAKLATILDI/ÇALMIYOR", "stopped": "DURDURULDU", "closed": "KAPALI"}
+
+
+def _decode_playback_status(raw_status: Any) -> str:
+    try:
+        return _STATUS_MAP.get(int(raw_status), str(raw_status).split(".")[-1].lower())
+    except (ValueError, TypeError):
+        return str(raw_status).split(".")[-1].lower()
+
 
 async def _get_manager():
     from winsdk.windows.media.control import GlobalSystemMediaTransportControlsSessionManager
@@ -35,7 +45,7 @@ async def _list_sessions_coro() -> list[dict[str, Any]]:
         try:
             pb = sess.get_playback_info()
             if pb:
-                status_name = str(pb.playback_status).split(".")[-1].lower()
+                status_name = _decode_playback_status(pb.playback_status)
         except Exception as exc:
             logger.debug("GSMTC playback info skipped: %s", exc)
         pos_sec, dur_sec = 0.0, 0.0
@@ -47,12 +57,8 @@ async def _list_sessions_coro() -> list[dict[str, Any]]:
         except Exception as exc:
             logger.debug("GSMTC timeline skipped: %s", exc)
         out.append({
-            "app": app_id,
-            "title": title,
-            "artist": artist,
-            "status": status_name,
-            "position_sec": pos_sec,
-            "duration_sec": dur_sec,
+            "app": app_id, "title": title, "artist": artist,
+            "status": status_name, "position_sec": pos_sec, "duration_sec": dur_sec,
         })
     return out
 
@@ -122,12 +128,16 @@ def format_media_sessions_summary(sessions: list[dict[str, Any]]) -> str:
         return "-"
     parts: list[str] = []
     for s in sessions[:4]:
+        st_label = _TR_STATUS.get(str(s.get("status", "")).lower(), str(s.get("status", "")).upper())
         dur = f"{int(s['position_sec'])}s/{int(s['duration_sec'])}s" if s.get("duration_sec") else ""
-        parts.append(f"{s.get('app', '?')}: {s.get('title', '-')}" + (f" ({s.get('status', '')} {dur})" if dur or s.get("status") else ""))
+        artist = f" - {s['artist']}" if s.get("artist") else ""
+        app_short = str(s.get("app", "?")).split("!")[-1].split(".")[0]
+        parts.append(f"{app_short}: {s.get('title', '-')}{artist} [{st_label} {dur}]".strip())
     return " | ".join(parts)
 
 
 def control_media(action: str, seconds: float | None = None, app_hint: str = "") -> tuple[bool, str]:
+    msg = ""
     try:
         ok, msg = _run_in_worker(_control_media_coro, action, seconds, app_hint)
         if ok:
@@ -136,10 +146,10 @@ def control_media(action: str, seconds: float | None = None, app_hint: str = "")
         logger.debug("GSMTC control_media failed: %s", exc)
         msg = f"Medya oturumu hatası: {exc}"
 
-    if action in ("play_pause", "next", "prev"):
+    if action in ("play_pause", "next", "prev", "play", "pause"):
         from jarvis_core.media_controller import send_media_key
 
-        return True, send_media_key(action)
+        return True, send_media_key("play_pause" if action in ("play", "pause") else action)
     return False, msg
 
 
