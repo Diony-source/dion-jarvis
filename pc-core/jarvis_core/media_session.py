@@ -103,8 +103,21 @@ async def _control_media_coro(action: str, seconds: float | None = None, app_hin
         tl = target.get_timeline_properties()
         cur_sec = tl.position.total_seconds() if tl else 0.0
         dur_sec = tl.end_time.total_seconds() if tl else 0.0
-        target_sec = float(seconds or 0.0) if act == "seek_to" else cur_sec + float(seconds or 0.0)
-        target_sec = max(0.0, min(dur_sec, target_sec) if dur_sec > 0 else target_sec)
+        req_sec = float(seconds or 0.0) if act == "seek_to" else cur_sec + float(seconds or 0.0)
+        if act == "seek_to" and dur_sec > 0 and req_sec > dur_sec + 5.0:
+            for alt in sessions:
+                alt_id = str(getattr(alt, "source_app_user_model_id", "") or "").lower()
+                if hint and not any(tok in alt_id for tok in hint.split("|") if tok.strip()):
+                    continue
+                atl = alt.get_timeline_properties()
+                if atl and atl.end_time.total_seconds() >= req_sec - 5.0:
+                    target, dur_sec = alt, atl.end_time.total_seconds()
+                    break
+            else:
+                dm, ds = divmod(int(dur_sec), 60)
+                rm, rs = divmod(int(req_sec), 60)
+                return False, f"Açık video yalnızca {dm}:{ds:02d} uzunluğunda olduğu için {rm}:{rs:02d} konumuna alınamadı."
+        target_sec = max(0.0, min(dur_sec, req_sec) if dur_sec > 0 else req_sec)
         ticks = int(round(target_sec * 10_000_000))
         ok = bool(await target.try_change_playback_position_async(ticks))
         mm, ss = divmod(int(target_sec), 60)

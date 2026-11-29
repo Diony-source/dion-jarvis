@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
 from typing import Any, Callable
 
+from jarvis_core.browser_bridge import browser_bridge, execute_browser_action
 from jarvis_core.media_session import control_media, get_active_media_sessions
 from jarvis_core.screen_actor import perform_screen_action
 from jarvis_core.screen_vision import capture_cursor_monitor
@@ -61,6 +63,19 @@ def detect_media_ended_sample(
     if cur_status in ("stopped", "closed"):
         return True, new_max, f"Medya durdu ({cur_status})."
     return False, new_max, ""
+
+
+def should_advance_dom_video(cur_title: str, next_title: str, pos: float, dur: float, max_pos: float) -> tuple[bool, float, str]:
+    """Pure decision helper for repeating end-of-Short/video DOM tracking."""
+    if next_title and cur_title and next_title != cur_title:
+        return False, pos, next_title
+    updated_title = next_title or cur_title
+    if dur < 2.0:
+        return False, max(max_pos, pos), updated_title
+    new_max = max(max_pos, pos)
+    if pos >= (dur - 0.8) or (new_max >= max(3.0, dur * 0.72) and pos <= 1.2):
+        return True, 0.0, ""
+    return False, new_max, updated_title
 
 
 class WatcherService:
@@ -138,6 +153,60 @@ class WatcherService:
         if condition.strip().lower() == "delay_seconds":
             return f"Tamam, {int(max(1.0, wait_seconds))} saniye sonra işlemi otomatik yapacağım."
         return "Tamam, video biter bitmez sonraki adıma geçeceğim."
+
+    def start_video_end_scroll_loop(self, direction: str = "down", loop: asyncio.AbstractEventLoop | None = None) -> str:
+        """Advance to the next Short/Reel strictly each time the active video reaches its end."""
+        with self._lock:
+            self._cancel.set()
+            cancel_ev = threading.Event()
+            self._cancel = cancel_ev
+            dir_low = direction.strip().lower()
+
+            def _video_end_runner() -> None:
+                cur_title, max_pos, base_dur, cooldown_until = "", 0.0, 0.0, 0.0
+                deadline = time.monotonic() + 1800.0
+                while time.monotonic() < deadline and not cancel_ev.is_set():
+                    if cancel_ev.wait(0.5):
+                        return
+                    if time.monotonic() < cooldown_until:
+                        continue
+                    if loop is not None and browser_bridge.is_connected():
+                        try:
+                            dom = asyncio.run_coroutine_threadsafe(
+                                browser_bridge.call_rpc_raw({"action": "inspect_dom", "tab_query": "youtube"}, timeout=1.5),
+                                loop,
+                            ).result(timeout=1.8)
+                            vid = dom.get("video") if isinstance(dom, dict) else None
+                            ptitle = str(((dom or {}).get("page") or {}).get("title") or "")
+                            if isinstance(vid, dict) and float(vid.get("duration") or 0) >= 2.0:
+                                advance, max_pos, cur_title = should_advance_dom_video(
+                                    cur_title, ptitle, float(vid.get("currentTime") or 0), float(vid.get("duration") or 0), max_pos,
+                                )
+                                if advance:
+                                    act = "next_short" if dir_low != "up" else "dom_scroll"
+                                    asyncio.run_coroutine_threadsafe(
+                                        execute_browser_action(act, tab_query="youtube"), loop,
+                                    ).result(timeout=2.2)
+                                    cooldown_until = time.monotonic() + 2.2
+                                continue
+                        except Exception as exc:
+                            logger.debug("DOM video-end probe skipped: %s", exc)
+                    sess_list = get_active_media_sessions()
+                    sess = next((s for s in sess_list if s.get("status") == "playing"), None)
+                    if not sess:
+                        continue
+                    ended, max_pos, _ = detect_media_ended_sample(cur_title, base_dur, max_pos, sess)
+                    if not cur_title:
+                        cur_title = str(sess.get("title") or "")
+                        base_dur = float(sess.get("duration_sec") or 0.0)
+                    if ended:
+                        press_hotkey(["up" if dir_low == "up" else "down"])
+                        cur_title, max_pos, base_dur = "", 0.0, 0.0
+                        cooldown_until = time.monotonic() + 2.2
+
+            self._thread = threading.Thread(target=_video_end_runner, daemon=True)
+            self._thread.start()
+        return "Tamam, her Shorts veya video bittikçe otomatik sonrakine geçeceğim; durdurmak için 'Kaydırmayı durdur' veya 'Dur' demen yeterli."
 
     def start_continuous_scroll(self, direction: str = "down") -> str:
         with self._lock:

@@ -135,11 +135,17 @@ async def execute_browser_action(
 ) -> tuple[bool, str]:
     act = action.strip().lower()
     if browser_bridge.is_connected():
+        eff_query = tab_query
+        if act == "seek_video" and seconds is not None and not eff_query.strip() and float(seconds) > 65.0:
+            if any("youtube.com/watch" in str(t.get("url", "")) for t in browser_bridge.get_tabs()):
+                eff_query = "youtube.com/watch"
         ok, msg = await browser_bridge.call_rpc(
-            act, tab_query=tab_query, seconds=seconds, rate=rate, target_text=target_text, volume_percent=volume_percent,
+            act, tab_query=eff_query, seconds=seconds, rate=rate, target_text=target_text, volume_percent=volume_percent,
         )
         if ok:
             return True, msg
+        if act == "seek_video" and "uzunluğunda olduğu için" in msg:
+            return False, msg
         if act == "pause_video" and not _has_playing_browser_session():
             return False, msg
 

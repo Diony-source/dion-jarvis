@@ -7,6 +7,7 @@ from typing import Any
 
 from jarvis_core.brain_engine import LocalFirstBrain
 from jarvis_core.bridge_hub import BridgeHub
+from jarvis_core.browser_bridge import browser_bridge
 from jarvis_core.config_store import ConfigStore
 from jarvis_core.desktop_agent import run_agent_turn
 from jarvis_core.fast_dispatcher import dispatch_fast_command
@@ -21,6 +22,25 @@ from jarvis_core.watcher_service import watcher_service
 def _fold_tr(text: str) -> str:
     tr_map = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")
     return re.sub(r"\s+", " ", text.strip().translate(tr_map).lower()).strip(" .,!?;:\"'")
+
+
+_EXACT_STOP_WORDS = {
+    "dur", "sus", "bekle", "iptal", "durdur", "vazgec", "yeter",
+    "kaydirma", "kaydirma jarvis", "dur jarvis", "yeter jarvis", "bekciyi iptal et",
+}
+_STOP_PHRASES = (
+    "kaydirmayi durdur", "kaydirmayi kapat", "kaydirmayi kes", "kaydirmayi iptal",
+    "kaydirma dur", "otomatik kaydirmayi", "scroll durdur", "scrollu durdur",
+)
+
+
+def _is_instant_stop(folded: str) -> bool:
+    clean = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", folded)).strip()
+    if clean in _EXACT_STOP_WORDS or any(p in clean for p in _STOP_PHRASES):
+        return True
+    if clean.startswith("kaydirma ") and not any(w in clean for w in ("baslat", "ac", "devam", "hizini", "asagi", "yukari")):
+        return True
+    return False
 
 
 class TurkishRouter:
@@ -48,9 +68,12 @@ class TurkishRouter:
             if folded in {"iptal", "hayir", "vazgec", "iptal et"}:
                 return self._finish(source, text, self.executor.cancel_pending())
 
-        if folded in {"dur", "sus", "bekle", "iptal", "durdur", "vazgec", "bekciyi iptal et"}:
+        if _is_instant_stop(folded):
             watcher_service.cancel_watch()
-            return self._finish(source, text, "Durdum.")
+            if browser_bridge.is_connected():
+                await browser_bridge.call_rpc("stop_shorts_auto_advance", timeout=1.0)
+            stop_msg = "Kaydırma durduruldu." if ("kaydir" in folded or "scroll" in folded) else "Durdum."
+            return self._finish(source, text, stop_msg)
 
         if folded.startswith("not al ") or folded.startswith("not ekle "):
             body = re.sub(r"^(not al|not ekle)\s*[:,-]?\s*", "", text, flags=re.IGNORECASE).strip()

@@ -71,7 +71,7 @@ class GeminiService:
         payload = {
             "systemInstruction": {"parts": [{"text": sys_prompt}]},
             "contents": [{"parts": parts}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 700, "responseMimeType": "application/json"},
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1536, "responseMimeType": "application/json"},
         }
         return await self._execute_cascade(key, payload)
 

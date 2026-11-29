@@ -135,23 +135,20 @@ async def warm_up_local_brain(cfg: PcConfig) -> None:
         logger.debug("Local brain warm-up skipped: %s", exc)
 
 
-_GROQ_MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
-
+_GROQ_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
 
 async def call_groq_json(api_key: str, sys_prompt: str, user_prompt: str, model: str = "", proxy_url: str = "") -> tuple[bool, str]:
     models = (model,) if model and model != "llama-3.3-70b-versatile" else _GROQ_MODELS
-    endpoint = proxy_url.strip() or GROQ_CHAT_URL
-    headers = {"Authorization": f"Bearer {api_key.strip()}"} if api_key.strip() else {}
-    last_err = "Groq yanıt vermedi."
+    endpoint, headers, last_err = proxy_url.strip() or GROQ_CHAT_URL, ({"Authorization": f"Bearer {api_key.strip()}"} if api_key.strip() else {}), "Groq yanıt vermedi."
     for mod in models:
-        payload = {"model": mod, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "response_format": {"type": "json_object"}, "temperature": 0.1, "max_tokens": 500}
+        payload = {"model": mod, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "response_format": {"type": "json_object"}, "temperature": 0.1, "max_tokens": 1200}
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(endpoint, json=payload, headers=headers)
-                if resp.status_code in (404, 429) or resp.status_code >= 500:
-                    last_err = f"Groq HTTP {resp.status_code} ({mod})"; continue
+                if resp.status_code in (401, 403):
+                    return False, f"Groq yetki hatası ({resp.status_code})."
                 if resp.status_code >= 400:
-                    return False, f"Groq HTTP {resp.status_code}: {resp.text[:160]}"
+                    last_err = f"Groq HTTP {resp.status_code} ({mod})"; continue
                 extracted = _extract_json_block(str((resp.json().get("choices") or [{}])[0].get("message", {}).get("content", "")).strip())
                 json.loads(extracted)
                 return True, extracted

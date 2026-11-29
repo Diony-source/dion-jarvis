@@ -34,7 +34,7 @@ function scheduleReconnect() {
 }
 
 try {
-  chrome.alarms.create("jarvis_keepalive", { periodInMinutes: 0.4 });
+  chrome.alarms.create("jarvis_keepalive", { periodInMinutes: 0.5 });
   chrome.alarms.onAlarm.addListener(() => connectBridge());
 } catch (_) {}
 
@@ -44,7 +44,7 @@ setInterval(() => {
   } else {
     connectBridge();
   }
-}, 20000);
+}, 15000);
 
 async function pushTabSnapshot() {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -122,6 +122,15 @@ async function handleRpc(msg) {
     return { ok: true, message: `'${targetUrl}' açıldı.` };
   }
 
+  if (action === "stop_shorts_auto_advance") {
+    const tabs = await chrome.tabs.query({});
+    for (const xt of tabs) {
+      if (xt.id && (xt.url || "").startsWith("http")) {
+        try { await execOnTab(xt.id, action, msg); } catch (_) {}
+      }
+    }
+    return { ok: true, message: "Otomatik geçiş durduruldu." };
+  }
   const strictMatch = Boolean((msg.tab_query || "").trim()) && ["close_tab", "mute_tab", "switch_tab", "set_volume"].includes(action);
   const preferAudible = ["pause_video", "mute_tab", "seek_video", "set_rate", "set_volume", "skip_ad"].includes(action);
   const tab = await resolveTargetTab(msg.tab_query || "", strictMatch, preferAudible);
@@ -138,6 +147,17 @@ async function handleRpc(msg) {
 
   try {
     const res = await execOnTab(tab.id, action, msg);
+    if (action === "seek_video" && res && !res.ok) {
+      const tabs = await chrome.tabs.query({});
+      const ordered = tabs.filter((t) => t.id && t.id !== tab.id && (t.url || "").startsWith("http"))
+        .sort((a, b) => Number((b.url || "").includes("youtube.com/watch")) - Number((a.url || "").includes("youtube.com/watch")));
+      for (const xt of ordered) {
+        try {
+          const xr = await execOnTab(xt.id, action, msg);
+          if (xr && xr.ok) return xr;
+        } catch (_) {}
+      }
+    }
     if (action === "pause_video" && res && res.alreadyPaused) {
       const q = foldTr(msg.tab_query || "");
       const tabs = await chrome.tabs.query({});
@@ -162,9 +182,19 @@ function runPageAction(action, payload) {
   const { seconds, rate, volumePercent, targetText, targetId, text, pressEnter, direction, amount } = payload || {};
   const vids = Array.from(document.querySelectorAll("video"));
   const v = vids.find((x) => !x.paused && x.readyState > 0) || vids.find((x) => x.duration > 0) || vids[0] || null;
+  if (action === "stop_shorts_auto_advance") {
+    if (window.__jarvisShortsTimer) { clearInterval(window.__jarvisShortsTimer); window.__jarvisShortsTimer = null; }
+    return { ok: true, message: "Otomatik geçiş durduruldu." };
+  }
   if (action === "seek_video") {
     if (!v) return { ok: false, message: "Sayfada video oynatıcı bulunamadı." };
-    const t = Math.max(0, Math.min(Number.isFinite(v.duration) ? v.duration : 99999, Number(seconds || 0)));
+    const reqSec = Math.max(0, Number(seconds || 0));
+    if (Number.isFinite(v.duration) && v.duration > 0 && reqSec > v.duration + 5) {
+      const dm = Math.floor(v.duration / 60), ds = String(Math.floor(v.duration % 60)).padStart(2, "0");
+      const rm = Math.floor(reqSec / 60), rs = String(Math.floor(reqSec % 60)).padStart(2, "0");
+      return { ok: false, tooShort: true, message: `Açık video yalnızca ${dm}:${ds} uzunluğunda olduğu için ${rm}:${rs} konumuna alınamadı.` };
+    }
+    const t = Math.max(0, Math.min(Number.isFinite(v.duration) ? v.duration : 99999, reqSec));
     v.currentTime = t;
     return { ok: true, message: `'${document.title.slice(0, 40)}' videosu ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")} konumuna alındı.` };
   }

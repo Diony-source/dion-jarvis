@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from jarvis_core.app_launcher import close_installed_app
 from jarvis_core.brain_engine import LocalFirstBrain
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.browser_bridge import browser_bridge, execute_browser_action
@@ -38,13 +39,13 @@ _FAST_SYS_PROMPT = (
     "Araçlar:\n"
     '- spotify_play: {"query":"şarkı/sanatçı","playlist":"çalma listesi adı (yoksa boş)","radio":false} (KURAL: Liste adlarını ASLA İngilizceye çevirme; "Haftalık Keşif" ise "Haftalık Keşif" yaz)\n'
     '- spotify_control: {"action":"play|pause|next|prev|shuffle_on|shuffle_off|smart_mix_on|smart_mix_off|repeat_context|repeat_track|repeat_off|volume","volume_percent":50}\n'
-    '- youtube_play: {"query":"somut video/şarkı"} ("herhangi bir İngilizce şarkı" -> "The Weeknd Blinding Lights", Türkçe için gerçek şarkı yaz)\n'
+    '- youtube_play: {"query":"somut video/şarkı"} ("herhangi bir İngilizce şarkı" -> "The Weeknd Blinding Lights"; genel Shorts istendiyse -> "YouTube Shorts")\n'
     '- browser_control: {"action":"pause_video|play_video|seek_video|set_rate|set_volume|skip_ad|switch_tab|close_tab|mute_tab|open_new_tab","tab_query":"sekme/video adı (örn Kick veya YouTube)","seconds":135,"rate":1.5,"volume_percent":5,"url":""}\n'
     '- whatsapp_send: {"recipient":"kendime | kişi veya grup adı | boş(açık sohbet)","message":"mesaj"} (WhatsApp masaüstü uygulamasıdır; ASLA web_dom_agent seçme!)\n'
-    '- scroll_control: {"mode":"next_item|continuous|single","direction":"down|up"} ("sonraki Reels/Shorts" -> next_item; "ben dur diyene kadar yavaşça kaydır" -> continuous)\n'
+    '- scroll_control: {"mode":"on_video_end|next_item|continuous|stop|single","direction":"down|up"} ("videolar/Shorts/Reels bittikçe veya bitince kaydır" -> on_video_end; "kaydırmayı durdur/kaydırma" -> stop; "şimdi sonrakine geç" -> next_item; YALNIZCA "sürekli/yavaşça kaydır" denirse -> continuous)\n'
     '- web_dom_agent: {"goal":"yapılacak web görevi","start_url":"https://x.com","tab_query":"sekme ipucu"}\n'
     '- discord_send: {"recipient":"kişi adı (mevcut/açık sohbette BOŞ bırak)","message":"mesaj"} (ASLA recipient="active" yazma)\n'
-    '- daily_briefing: {} | open_app_or_url: {"target":"uygulama veya url"} | web_lookup: {"query":"arama"}\n'
+    '- daily_briefing: {} | open_app_or_url: {"target":"uygulama veya url"} | close_app: {"target":"kapatılacak uygulama/oyun (örn Overwatch, Spotify, WhatsApp)"} | web_lookup: {"query":"arama"}\n'
     '- watch_and_act: {"condition":"media_ended|delay_seconds","wait_seconds":15,"then_tool":"scroll_screen"}\n'
     '- chat: {} (sohbet -> reply doldur) | vision_agent: {} (ekrana bakmak VEYA oyun/masaüstü içindeki özel bir butona/karaktere tıklamak gerektiğinde seç; ASLA "aracım yok" deyip reddetme!)'
 )
@@ -161,6 +162,14 @@ async def _run_one_action(
         return {"reply": msg}
     if tool == "scroll_control":
         mode, d = str(args.get("mode") or "single").lower(), str(args.get("direction") or "down").lower()
+        folded_txt = re.sub(r"\s+", " ", (text or "").strip().translate(_TR_FOLD).lower())
+        if mode == "stop":
+            watcher_service.cancel_watch()
+            if browser_bridge.is_connected():
+                await browser_bridge.call_rpc("stop_shorts_auto_advance", timeout=1.0)
+            return {"reply": "Kaydırma durduruldu."}
+        if mode == "on_video_end" or any(c in folded_txt for c in ("bittikce", "bitince", "biter bitmez", "sona erdikce", "her video bittiginde")):
+            return {"reply": watcher_service.start_video_end_scroll_loop(d, loop=asyncio.get_running_loop())}
         if mode == "continuous":
             return {"reply": watcher_service.start_continuous_scroll(d)}
         if mode == "next_item":
@@ -179,9 +188,15 @@ async def _run_one_action(
         return {"reply": send_discord_message(str(args.get("recipient") or ""), str(args.get("message") or ""))}
     if tool == "open_app_or_url":
         return {"reply": executor.open_app_or_url(str(args.get("target") or text))}
+    if tool == "close_app":
+        _, msg = close_installed_app(str(args.get("target") or text))
+        return {"reply": msg}
     if tool == "web_lookup":
         return {"reply": live_web_lookup(str(args.get("query") or text), user_transcript=text)}
     if tool == "watch_and_act":
+        folded_txt = re.sub(r"\s+", " ", (text or "").strip().translate(_TR_FOLD).lower())
+        if any(c in folded_txt for c in ("bittikce", "sona erdikce", "her video bittiginde", "shortslar", "shorts lar", "reelslar")):
+            return {"reply": watcher_service.start_video_end_scroll_loop("down", loop=asyncio.get_running_loop())}
         return {"reply": watcher_service.schedule_watch(str(args.get("condition") or "media_ended").lower(), float(args.get("wait_seconds") or 15.0), {"tool": str(args.get("then_tool") or "scroll_screen"), **(args.get("then_args") or {})})}
     return {"reply": reply_hint or "Komut için uygun araç bulunamadı."}
 

@@ -143,6 +143,11 @@ def play_spotify_track(raw_query: str, auto_click_play: Callable[[str], None] | 
 
 
 def resolve_youtube_video(raw_query: str) -> tuple[str, str]:
+    raw_low = (raw_query or "").translate(str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")).replace("\u0307", "").lower()
+    if any(tok in raw_low for tok in ("shorts", " short")):
+        rem = [w for w in re.sub(r"[^a-z0-9\s]", " ", raw_low).split() if w not in {"youtube", "youtubedan", "youtubeda", "shorts", "short", "bir", "tane", "rastgele", "herhangi", "video", "ac", "acar", "misin", "bana", "acarmisin", "lutfen", "hemen", "jarvis"}]
+        if not rem:
+            return "https://www.youtube.com/shorts", "YouTube Shorts"
     q = clean_media_query(raw_query)
     low = q.translate(str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛ", "cgiosuaiucgiosuaiu")).replace("\u0307", "").lower()
     if any(p in low for p in ("herhangi bir ingilizce", "rastgele ingilizce", "yabanci sarki", "ingilizce muzik", "ingilizce sarki")):
