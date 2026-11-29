@@ -165,7 +165,7 @@ async def execute_agent_step(
         return out
 
     if tool == "open_app_or_url":
-        out["msg"], out["reobs"], out["ui_changed"] = executor.open_app_or_url(str(step.get("target", ""))), True, True
+        out["msg"], out["reobs"], out["ui_changed"] = executor.open_app_or_url(str(step.get("target", ""))), False, True
         return out
 
     if tool == "media_control":

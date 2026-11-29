@@ -1,4 +1,4 @@
-"""Universal 12-step ReAct desktop agent: GPU STT, two-stage planner, anti-lecture guard & state-diff loop."""
+"""Universal 8-step ReAct desktop agent: GPU STT, progress ledger, loop breaker & state-diff verification."""
 
 from __future__ import annotations
 
@@ -31,13 +31,18 @@ from jarvis_core.web_research import live_web_lookup
 from jarvis_core.win_automation import list_open_windows, send_discord_message
 
 logger = logging.getLogger("jarvis.agent")
-MAX_STEPS = 12
-_step_status_hook: Callable[[str], None] | None = None
+MAX_STEPS = 8
+_ui_progress_hook: Callable[[dict[str, Any]], None] | None = None
 
 
-def set_step_status_hook(fn: Callable[[str], None] | None) -> None:
-    global _step_status_hook
-    _step_status_hook = fn
+def set_ui_progress_hook(fn: Callable[[dict[str, Any]], None] | None) -> None:
+    global _ui_progress_hook
+    _ui_progress_hook = fn
+
+
+def _emit_progress(payload: dict[str, Any]) -> None:
+    if _ui_progress_hook is not None:
+        _ui_progress_hook(payload)
 
 
 def _select_monitors(cfg_vision: bool, step_idx: int, transcript: str, has_audio: bool, wins: list[dict[str, Any]], elements: list[dict[str, Any]]) -> list[tuple[int, bytes, MonitorRect]]:
@@ -87,24 +92,28 @@ def _build_agent_prompt(
         '- {"tool":"watch_and_act","condition":"media_ended|delay_seconds","wait_seconds":15,"then_tool":"scroll_screen","then_args":{"direction":"down"}}\n'
         '- {"tool":"web_lookup","query":"arama"} / {"tool":"phone_command","utterance":"komut"} / {"tool":"save_note","content":""} / {"tool":"clear_notes"} / {"tool":"save_task","title":""}\n'
         "Kurallar:\n"
-        "1) ASLA kullanıcıya 'tıklamanız yeterli / basmalısınız / açmam gerekiyor' diye akıl verme; doğrudan eylem aracını çalıştır.\n"
-        "2) Çok adımlı işlerde (3 durumlu Karıştır/Akıllı Mix, Sign In->Kayıt Ol, klasör->şarkı) TEK hamle yap, yeni durumu [id] durumundan kontrol etmeden 'yaptım' deme; emin değilsen `hover_inspect` kullan. Şifre/ödeme/CAPTCHA adımında dur ve kullanıcıya bırak.\n"
-        "3) 'Video bitince geç / X sn sonra yap' emrinde `watch_and_act` kullan (asla `seek_to` yapma).\n"
-        "4) Yazma emrinde YAZILACAK SAF METİN varsa yalnızca o metni `type_text` ile yaz; '2+2=5' gibi yanlış iddiaları kaydetme; `reply` markdown/emoji içermeyen 1-2 net cümle olsun.\n"
+        "1) ASLA 'tıklamanız yeterli / basmalısınız' diye akıl verme; doğrudan eylem aracını çalıştır.\n"
+        "2) Yeni sekme/URL açma için `open_app_or_url` (ör. 'https://www.youtube.com') kullan ve ekstra iş yoksa `need_reobserve:false` ile tek adımda bitir.\n"
+        "3) Çok adımlı işlerde (Karıştır/Akıllı Mix, Sign In->Kayıt Ol, klasör->şarkı) TEK hamle yap, yeni durumu [id] durumundan kontrol et. Önceki adımlarda hedef ZATEN tamamlandıysa tekrar tıklama, `steps:[]` dön.\n"
+        "4) 'Video bitince geç' emrinde `watch_and_act` kullan; YAZILACAK SAF METİN varsa yalnızca onu `type_text` ile yaz; `reply` markdown/emoji içermeyen 1-2 cümle olsun.\n"
         f"Aktif Pencere: {active_win or '-'}\nAçık Pencereler: {wins_text or '-'}\n"
         f"Tarayıcı Sekmeleri: {tabs_text or '-'}\nMedya: {media_text}\nUI Öğeleri: {elements_text}"
         f"{truth_block}{skill_block}{mem_block}{obs_block}"
     )
 
 
+def _step_signature(st: dict[str, Any], el_map: dict[int, dict[str, Any]]) -> str:
+    tool = str(st.get("tool", "")).strip().lower()
+    eid = st.get("id")
+    el_val = str((el_map.get(int(eid)) or {}).get("value", "")) if eid is not None and str(eid).isdigit() else ""
+    return f"{tool}:{eid}:{el_val}:{st.get('target', '')}:{st.get('text', '')}:{st.get('action', '')}"
+
+
 def _dedup_steps(steps: list[Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for st in steps[:5]:
-        if not isinstance(st, dict):
-            continue
-        if out and st.get("tool") == "scroll_screen" and out[-1].get("tool") == "scroll_screen":
-            continue
-        out.append(st)
+        if isinstance(st, dict) and not (out and st.get("tool") == "scroll_screen" and out[-1].get("tool") == "scroll_screen"):
+            out.append(st)
     return out
 
 
@@ -117,15 +126,14 @@ async def run_agent_turn(
     transcript = text_prompt.strip()
     if not transcript and wav_bytes:
         transcript = transcribe_wav_bytes(wav_bytes, model_name=cfg.stt_model)
+    if transcript:
+        _emit_progress({"phase": "thinking", "status": "Adım 1: Planlanıyor...", "transcript": transcript, "step_detail": "Planlanıyor..."})
 
     observations, actions_log, executed_tools = [], [], []
-    point_px: tuple[int, int] | None = None
-    pending: dict[str, str] | None = None
-    reply, facts_saved, verified_success = "", False, False
+    point_px, pending, reply, facts_saved, verified_success = None, None, "", False, False
     zoom_override: tuple[int, bytes, MonitorRect] | None = None
     brain = LocalFirstBrain(gemini)
     gemini_mocked = getattr(gemini.ask_json_multimodal, "__func__", None) is not GeminiService.ask_json_multimodal
-
     if transcript:
         apply_user_feedback_if_negative(memory_db, transcript)
 
@@ -133,11 +141,11 @@ async def run_agent_turn(
         return live_web_lookup(q, user_transcript=tr) if "user_transcript" in inspect.signature(live_web_lookup).parameters else live_web_lookup(q)
 
     hooks = {"send_discord_message": send_discord_message, "control_browser_tab": control_browser_tab, "live_web_lookup": _web_fn}
-    goal_plan: dict[str, Any] | None = None
+    goal_plan, prev_sig = None, ""
 
     for step_idx in range(MAX_STEPS):
-        if _step_status_hook and step_idx > 0:
-            _step_status_hook(f"Adım {step_idx + 1}: Durum doğrulanıyor...")
+        if step_idx > 0:
+            _emit_progress({"phase": "thinking", "status": f"Adım {step_idx + 1}: Kontrol ediliyor...", "transcript": transcript, "step_detail": (actions_log[-1][:70] if actions_log else "Kontrol ediliyor...")})
         wins = list_open_windows()
         elements = inspect_window_elements(hwnd=live_tracker.last_user_window_hwnd(), max_items=45)
         el_map = {int(e["id"]): e for e in elements}
@@ -160,7 +168,15 @@ async def run_agent_turn(
             telemetry, truth.correction if truth.is_false_claim else "",
             wins_text, tabs_text, format_elements_for_prompt(elements), media_text, active_win, observations, goal_plan,
         )
-        user_msg = (transcript or "Ses kaydını dinle, ekranı incele ve JSON döndür.") if step_idx == 0 else (transcript or "Gözleme göre sonraki adımı uygula veya yanıtla.")
+        if step_idx == 0:
+            user_msg = transcript or "Ses kaydını dinle, ekranı incele ve JSON döndür."
+        else:
+            user_msg = (
+                f"Kullanıcının ilk komutu: \"{transcript}\"\n"
+                f"Şimdiye kadar uygulanan adımlar ({len(actions_log)}): {' ; '.join(actions_log[-4:])}\n"
+                "Önceki Adım Gözlemleri ve güncel ekrana bak: Hedef ZATEN tamamlandıysa `steps: []` ve `need_reobserve: false` döndürüp kısa sonucu `reply` yaz; "
+                "bitmediyse SADECE sıradaki eksik adımı yaz, aynı adımı tekrarlama."
+            )
         pass_wav = wav_bytes if (step_idx == 0 and not transcript) else None
         if gemini_mocked:
             ok, raw = await gemini.ask_json_multimodal(cfg.gemini_api_key, sys_prompt, user_msg, pass_wav, monitor_images=monitors)
@@ -188,33 +204,31 @@ async def run_agent_turn(
         reply = str(obj.get("reply") or "").strip() or reply
 
         if not steps and goal_plan and goal_plan.get("mode") in ("act", "watch") and step_idx < 2 and (is_passive_lecture(reply) or step_idx == 0):
-            observations.append("- UYARI: `steps` boş döndü ve kullanıcıya tarif ettin. Tarif etmek YASAK! Hedefi gerçekleştirecek somut aracı şimdi `steps` içine koy.")
+            observations.append("- UYARI: `steps` boş döndü. Tarif etmek YASAK! Somut aracı şimdi `steps` içine koy.")
             continue
+        if steps and len(steps) == 1:
+            cur_sig = _step_signature(steps[0], el_map)
+            if cur_sig == prev_sig and step_idx > 0:
+                logger.info("Loop breaker stopped repeated unchanged step: %s", cur_sig)
+                break
+            prev_sig = cur_sig
 
-        step_msgs: list[str] = []
-        force_reobs = False
-        before_sig = capture_state_signature() if steps else {}
-        gui_touched = False
-
+        step_msgs, force_reobs, before_sig, gui_touched = [], False, (capture_state_signature() if steps else {}), False
         for st in steps:
             tool_name = str(st.get("tool", ""))
             executed_tools.append(tool_name)
             res = await execute_agent_step(st, transcript, mon_map, el_map, executor, memory_db, bridge, source, hooks)
             force_reobs = force_reobs or bool(res["reobs"])
-            if res.get("ui_changed"):
-                verified_success = True
+            verified_success = verified_success or bool(res.get("ui_changed"))
             if tool_name in ("click_element", "hover_inspect", "click_screen", "drag_screen", "scroll_screen", "type_text", "press_hotkey", "play_spotify", "focus_window"):
                 gui_touched = True
             actions_log.append(f"{tool_name}: {res['msg']}")
             observations.append(f"- {tool_name} sonucu: {res['msg']}")
             if res["msg"]:
                 step_msgs.append(res["msg"])
-            if res["point_px"]:
-                point_px = res["point_px"]
-            if res["pending"]:
-                pending = res["pending"]
-            if res["zoom"]:
-                zoom_override = res["zoom"]
+            point_px = res["point_px"] or point_px
+            pending = res["pending"] or pending
+            zoom_override = res["zoom"] or zoom_override
 
         if gui_touched:
             time.sleep(0.32)
@@ -222,9 +236,8 @@ async def run_agent_turn(
             verified_success = verified_success or changed
             observations.append(f"- Durum Farkı: {diff_msg}")
 
-        need_reobs = bool(obj.get("need_reobserve")) or force_reobs
-        if not need_reobs or not steps:
-            if step_msgs and len(steps) == 1 and not force_reobs and steps[0].get("tool") in ("send_discord_message", "browser_tab", "clear_notes", "pc_shutdown_confirm", "pc_shell_confirm", "phone_command", "media_control", "browser_action", "watch_and_act"):
+        if not (bool(obj.get("need_reobserve")) or force_reobs) or not steps:
+            if step_msgs and len(steps) == 1 and not force_reobs and steps[0].get("tool") in ("send_discord_message", "browser_tab", "clear_notes", "pc_shutdown_confirm", "pc_shell_confirm", "phone_command", "media_control", "browser_action", "watch_and_act", "open_app_or_url"):
                 reply = " ".join(step_msgs)
             break
 

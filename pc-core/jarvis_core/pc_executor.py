@@ -56,12 +56,12 @@ class PcExecutor:
         lower = clean.lower()
         if lower.startswith("http://") or lower.startswith("https://") or "." in lower and " " not in lower:
             url = clean if lower.startswith("http") else f"https://{clean}"
-            webbrowser.open(url)
-            return f"{clean} tarayıcıda açılıyor."
+            webbrowser.open_new_tab(url)
+            return f"{clean} tarayıcıda yeni sekmede açılıyor."
 
         if "youtube" in lower:
-            webbrowser.open("https://www.youtube.com")
-            return "YouTube açılıyor."
+            webbrowser.open_new_tab("https://www.youtube.com")
+            return "YouTube yeni sekmede açılıyor."
 
         for key, exe in self.APP_MAP.items():
             if key in lower:

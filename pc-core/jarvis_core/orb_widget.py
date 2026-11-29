@@ -133,6 +133,11 @@ class JarvisOrbWindow(QWidget):
         if "reply" in ev and ev["reply"]:
             tr = f"\"{ev['transcript']}\" → " if ev.get("transcript") else ""
             self.reply_lbl.setText(f"{tr}{ev['reply']}")
+        elif ev.get("transcript"):
+            detail = str(ev.get("step_detail") or "İşleniyor...")
+            self.reply_lbl.setText(f"\"{ev['transcript']}\" → {detail}")
+        elif ev.get("phase") == "listening":
+            self.reply_lbl.setText("Seni dinliyorum...")
         pending = ev.get("pending")
         if pending:
             self._pending_id = pending.get("action_id")

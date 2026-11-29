@@ -168,29 +168,33 @@ class PcVoiceEngine:
         if out:
             self._speak_turn_result(out)
 
-    def _process_audio_chunks(self, chunks: list[np.ndarray], src_rate: int) -> None:
+    def _run_locked_turn(self, fn: Callable[[], dict[str, Any] | None]) -> None:
         out: dict[str, Any] | None = None
-        with self._busy_lock:
-            out = self._analyze_chunks_locked(chunks, src_rate)
+        try:
+            with self._busy_lock:
+                out = fn()
+        except Exception as exc:
+            logger.warning("Voice turn failed: %s", exc)
         if out:
             self._speak_turn_result(out)
+        elif not self._capturing.is_set():
+            self._emit({"phase": "idle", "status": self.status})
+
+    def _process_audio_chunks(self, chunks: list[np.ndarray], src_rate: int) -> None:
+        self._run_locked_turn(lambda: self._analyze_chunks_locked(chunks, src_rate))
 
     def _process_prefilled_text(self, text: str) -> None:
-        out: dict[str, Any] | None = None
-        with self._busy_lock:
+        def _job() -> dict[str, Any]:
             self._emit({"phase": "thinking", "transcript": text, "status": "Düşünüyor..."})
-            out = run_voice_turn(None, text, self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
-        if out:
-            self._speak_turn_result(out)
+            return run_voice_turn(None, text, self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
+        self._run_locked_turn(_job)
 
     def _process_pcm_16k(self, pcm_16k: np.ndarray) -> None:
-        out: dict[str, Any] | None = None
-        with self._busy_lock:
+        def _job() -> dict[str, Any]:
             wav_bytes = pcm16_to_wav_bytes(pcm_16k, 16000)
             self._emit({"phase": "thinking", "status": "Düşünüyor..."})
-            out = run_voice_turn(wav_bytes, "", self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
-        if out:
-            self._speak_turn_result(out)
+            return run_voice_turn(wav_bytes, "", self.config_store, self.memory_db, self.gemini, self.on_route_command, self._loop)
+        self._run_locked_turn(_job)
 
     def _analyze_chunks_locked(self, chunks: list[np.ndarray], src_rate: int) -> dict[str, Any] | None:
         if not chunks:

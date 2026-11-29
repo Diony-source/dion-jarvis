@@ -18,7 +18,7 @@ from jarvis_core.brain_engine import warm_up_local_brain
 from jarvis_core.bridge_hub import BridgeHub
 from jarvis_core.browser_bridge import browser_bridge
 from jarvis_core.config_store import ConfigStore
-from jarvis_core.desktop_agent import run_agent_turn, set_step_status_hook
+from jarvis_core.desktop_agent import run_agent_turn, set_ui_progress_hook
 from jarvis_core.gemini_service import GeminiService
 from jarvis_core.live_tracker import live_tracker
 from jarvis_core.memory_db import MemoryDb
@@ -66,7 +66,7 @@ voice_engine = PcVoiceEngine(
     assets_dir=ASSETS_DIR, config_store=config_store, memory_db=memory_db,
     gemini=gemini, on_route_command=_handle_routed_voice, on_ui_event=_dispatch_ui_event,
 )
-set_step_status_hook(lambda msg: _dispatch_ui_event({"phase": "thinking", "status": msg}))
+set_ui_progress_hook(_dispatch_ui_event)
 watcher_service.set_notifier(lambda msg: _dispatch_ui_event({"phase": "idle", "status": "Hazır", "reply": msg}))
 
 
@@ -87,7 +87,7 @@ async def lifespan(_: FastAPI):
     memory_db.close()
 
 
-app = FastAPI(title="Dion Jarvis PC Core", version="0.19.0-beta", lifespan=lifespan)
+app = FastAPI(title="Dion Jarvis PC Core", version="0.19.1-beta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 app.include_router(create_audio_router(config_store, voice_engine))
 app.include_router(create_ota_router(PC_CORE_ROOT.parent))

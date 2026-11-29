@@ -118,3 +118,51 @@ def test_watcher_media_ended_and_wraparound_detection() -> None:
     assert "video biter bitmez" in msg.lower()
     cancel_msg = ws.cancel_watch()
     assert "iptal" in cancel_msg.lower() or "yok" in cancel_msg.lower()
+
+
+def test_new_tab_single_step_progress_ledger_and_loop_breaker(tmp_path: Path, monkeypatch) -> None:
+    cfg = ConfigStore(tmp_path / "cfg_loop")
+    cfg.update(ai_provider="local", screen_vision_enabled=False)
+    db = MemoryDb(tmp_path / "loop.db")
+    exe = PcExecutor()
+    gem = GeminiService(db)
+    hub = BridgeHub(db)
+
+    opened_urls: list[str] = []
+    monkeypatch.setattr("jarvis_core.pc_executor.webbrowser.open_new_tab", lambda url: opened_urls.append(url) or True)
+    monkeypatch.setattr(desktop_agent, "list_open_windows", lambda: [])
+    monkeypatch.setattr(desktop_agent, "inspect_window_elements", lambda **_kw: [{"id": 35, "role": "Button", "name": "Yeni sekme", "value": "", "x": 100, "y": 20, "rect": (90, 10, 20, 20), "monitor": 1}])
+    monkeypatch.setattr(desktop_agent.live_tracker, "get_tabs", lambda: ["YouTube"])
+
+    async def fake_plan(*_a, **_kw):
+        return {"mode": "act", "goal": "Yeni bir YouTube sekmesi aç", "text_to_type": "", "done_check": "Yeni sekme açılmalı"}
+
+    monkeypatch.setattr(desktop_agent, "build_goal_plan", fake_plan)
+
+    seen_user_msgs: list[str] = []
+
+    async def fake_open_tab_brain(_self, _cfg, _sys, user_msg, **_kw):
+        seen_user_msgs.append(user_msg)
+        return True, json.dumps({"steps": [{"tool": "open_app_or_url", "target": "https://www.youtube.com"}], "need_reobserve": False, "reply": ""})
+
+    monkeypatch.setattr(desktop_agent.LocalFirstBrain, "ask_json_multimodal", fake_open_tab_brain)
+    out1 = asyncio.run(desktop_agent.run_agent_turn(None, "Yeni bir YouTube sekmesi açar mısın bana?", "pc-voice", cfg, db, exe, gem, hub))
+    assert opened_urls == ["https://www.youtube.com"]
+    assert len(seen_user_msgs) == 1
+    assert "yeni sekmede" in out1["reply"].lower()
+
+    # Verify loop breaker stops repeated identical click on unchanged state & step_idx > 0 carries progress ledger
+    seen_user_msgs.clear()
+    monkeypatch.setattr("jarvis_core.agent_tools.perform_screen_action", lambda *_a, **_kw: (True, "Tıklandı."))
+    monkeypatch.setattr(desktop_agent, "capture_state_signature", lambda: {"title": "Brave", "el_names": [], "media": "-"})
+
+    async def fake_repeating_brain(_self, _cfg, _sys, user_msg, **_kw):
+        seen_user_msgs.append(user_msg)
+        return True, json.dumps({"steps": [{"tool": "click_element", "id": 35, "button": "left"}], "need_reobserve": True, "reply": "Sekme açıldı."})
+
+    monkeypatch.setattr(desktop_agent.LocalFirstBrain, "ask_json_multimodal", fake_repeating_brain)
+    out2 = asyncio.run(desktop_agent.run_agent_turn(None, "Yeni sekme aç", "pc-voice", cfg, db, exe, gem, hub))
+    assert len(seen_user_msgs) == 2
+    assert "Şimdiye kadar uygulanan adımlar" in seen_user_msgs[1]
+    assert len(out2["actions_log"]) == 1
+    db.close()
